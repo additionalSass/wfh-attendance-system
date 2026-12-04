@@ -122,6 +122,10 @@ docker compose cp mysql:/var/lib/mysql/ca.pem ./secrets/mysql-ca.pem
 
 Both domain services use TLS for database connections with certificate authority validation enabled. Hostname verification is disabled in the current local development configuration. Production deployment requires a trusted certificate matching the database hostname and enabled identity verification. Database credentials and locally generated certificate files are excluded from version control.
 
+### Apply Database Migrations
+
+Follow the [database setup and verification commands](docs/database.md) to initialize each service schema and verify MySQL TLS.
+
 ### Start Applications
 
 Run each application in a separate terminal from the repository root.
@@ -174,7 +178,7 @@ Photographic evidence is intended to support attendance recording rather than pr
 | Docker and MySQL infrastructure | Completed |
 | Inter-service health communication | Completed |
 | TypeORM integration and local database TLS | Completed |
-| Database entities and migrations | In progress |
+| Workforce schema and service migration tooling | Implemented |
 | Authentication and RBAC | Planned |
 | Employee master-data management | Planned |
 | Attendance business logic | Planned |
