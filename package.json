@@ -1,0 +1,20 @@
+{
+  "name": "wfh-attendance-program",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A microservices-based WFH attendance and employee monitoring platform",
+  "engines": {
+    "node": ">=26.14.0 <27"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:gateway": "npm run start:dev -w apps/api-gateway",
+    "dev:workforce": "npm run start:dev -w apps/workforce-service",
+    "dev:attendance": "npm run start:dev -w apps/attendance-service",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  }
+}
