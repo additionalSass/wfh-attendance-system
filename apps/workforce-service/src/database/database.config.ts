@@ -5,6 +5,8 @@ import type { DataSourceOptions } from 'typeorm';
 import { Department } from './entities/department.entity.js';
 import { Employee } from './entities/employee.entity.js';
 import { Session } from './entities/session.entity.js';
+import { PasswordReset } from './entities/password-reset.entity.js';
+import { AddPasswordResets1796428801000 } from './migrations/1796428801000-add-password-resets.js';
 import { InitialWorkforceSchema1796428800000 } from './migrations/1796428800000-initial-workforce-schema.js';
 
 export const databaseEnvFile = fileURLToPath(
@@ -26,8 +28,11 @@ export function createDatabaseOptions(
     password: config.getOrThrow<string>('WORKFORCE_DB_PASSWORD'),
     database: config.getOrThrow<string>('WORKFORCE_DB_NAME'),
     timezone: 'Z',
-    entities: [Department, Employee, Session],
-    migrations: [InitialWorkforceSchema1796428800000],
+    entities: [Department, Employee, Session, PasswordReset],
+    migrations: [
+      InitialWorkforceSchema1796428800000,
+      AddPasswordResets1796428801000,
+    ],
     migrationsTransactionMode: 'none',
     migrationsRun: false,
     synchronize: false,

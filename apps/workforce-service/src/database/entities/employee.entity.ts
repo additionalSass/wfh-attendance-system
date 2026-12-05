@@ -10,8 +10,8 @@ import {
 import type { Relation } from 'typeorm';
 import { Department } from './department.entity.js';
 
-const employeeRoles = ['EMPLOYEE', 'HR_ADMIN'] as const;
-const workTimezones = [
+export const employeeRoles = ['EMPLOYEE', 'HR_ADMIN'] as const;
+export const workTimezones = [
   'Asia/Jakarta',
   'Asia/Makassar',
   'Asia/Jayapura',

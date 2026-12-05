@@ -1,5 +1,6 @@
-import { Controller, Get, ServiceUnavailableException} from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { AppService } from './app.service.js';
+import { serviceUrl } from './service-url.js';
 
 @Controller()
 export class AppController {
@@ -9,12 +10,12 @@ export class AppController {
   getHello(): string {
     return this.appService.getHello();
   }
-  
+
   @Get('health')
   async health() {
-    const workforceUrl = process.env.WORKFORCE_URL ?? 'http://127.0.0.1:3001';
-    const attendanceUrl = process.env.ATTENDANCE_URL ?? 'http://127.0.0.1:3002';
-    
+    const workforceUrl = serviceUrl('WORKFORCE');
+    const attendanceUrl = serviceUrl('ATTENDANCE');
+
     try {
       const [workforce, attendance] = await Promise.all([
         fetch(`${workforceUrl}/health`, {

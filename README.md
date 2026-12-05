@@ -124,7 +124,7 @@ Both domain services use TLS for database connections with certificate authority
 
 ### Apply Database Migrations
 
-Follow the [database setup and verification commands](docs/database.md) to initialize each service schema and verify MySQL TLS.
+Follow the [database setup and verification commands](docs/database.md) to initialize each service schema and verify MySQL TLS. For sign-in and employee management, configure the Workforce service key and email sender in [Workforce authentication and employee management](#workforce-authentication-and-employee-management).
 
 ### Start Applications
 
@@ -165,10 +165,85 @@ The application follows a security-caring development approach, including:
 - TLS-protected database connections.
 - Environment-based secret management.
 - Controlled database schema changes through migrations.
-- Planned session-based authentication and role-based authorization.
+- Session-based authentication and server-side role-based authorization.
 - Planned post-quantum protection of photographic evidence using ML-KEM-768 and authenticated encryption.
 
 Photographic evidence is intended to support attendance recording rather than provide definitive proof of physical location, identity, or actual working hours.
+
+## Workforce authentication and employee management
+
+### Who can do what?
+
+Anyone can request a password reset or submit an emailed reset token. Once signed in, both roles can use `GET /api/auth/me` to see their own profile and `POST /api/auth/logout` to end their session. Only an `HR_ADMIN` can access the employee directory, employee management routes, and department list. Workforce checks the account’s current role on every protected request. A missing or expired session gets `401`. An `EMPLOYEE` with a valid session gets `403` on HR routes.
+
+### Configuration and first HR admin
+
+For local development, use these settings in the root `.env`. If you change the gateway port, update the origin to match.
+
+```dotenv
+NODE_ENV=development
+PUBLIC_APP_ORIGIN=http://127.0.0.1:3000
+```
+
+Set `WORKFORCE_SERVICE_KEY` to the same secret for the gateway and Workforce. You can generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Workforce also needs `RESEND_API_KEY` and a verified sender in `RESET_EMAIL_FROM` to send password setup and reset links. Disable click tracking for those links. In production, use the public HTTPS origin and set `NODE_ENV=production`.
+
+Keep Workforce private. The local gateway connects over loopback, and connections to non-loopback Workforce hosts require HTTPS with a trusted certificate. At the public edge, terminate HTTPS, forward `/api` to the gateway, and set `GATEWAY_TRUSTED_PROXIES` only to the proxy addresses or CIDRs you control. The proxy must sanitize forwarding headers. The gateway uses the resulting client IP for authentication limits.
+
+An authorized operator should apply migrations, confirm the intended HR admin’s mailbox independently, and use an existing department ID. To initialize a new department, an authorized database operator can run `INSERT INTO departments (code, name) VALUES ('HR', 'Human Resources');` in `workforce_db` and obtain its ID with `SELECT id FROM departments WHERE code = 'HR';`.
+
+```bash
+npm run build -w apps/workforce-service
+npm run admin:provision -w apps/workforce-service -- \
+  --employee-number HR-0001 --full-name "Initial HR Admin" \
+  --email hr.admin@example.com --department 1 --timezone Asia/Jakarta
+```
+
+Use the verified mailbox and actual department ID in this command. It creates the first HR admin with no usable password and refuses to run if an HR admin already exists. New employees set their first password the same way.
+
+### Try the API
+
+Point an API client with cookie storage at the gateway. On local writes, send `Origin: http://127.0.0.1:3000` or the exact origin you configured. Send JSON with `Content-Type: application/json` on POST and PATCH.
+
+1. Send `POST /api/auth/password-reset/request` with `{ "email": "hr.admin@example.com" }`, using the account’s actual email. A `202` means the request was accepted. Check that mailbox for the setup link.
+2. Copy the value after `#token=` from the link. Send it as `token`, along with the new `password`, in the JSON body of `POST /api/auth/password-reset/confirm`. This API step works before the web reset form is available. A successful reset returns `204`.
+3. Send the email and password to `POST /api/auth/login`. Save the session cookie from the response, then send it with `GET /api/auth/me`. The returned profile includes the employee’s ID and role.
+4. Send `POST /api/auth/logout` with the cookie and an empty JSON object. A subsequent call to `/api/auth/me` with the old cookie returns `401`.
+
+Keep passwords, session cookies, and emailed tokens out of terminal history and shared logs. Browser clients can let the browser manage the cookie. The gateway marks authentication responses with `Cache-Control: no-store`.
+
+### Browser API
+
+| Method and path | Request and result |
+| --- | --- |
+| `POST /api/auth/login` | `{ email, password }` returns `200` with the employee and sets the session cookie. Invalid credentials, unset passwords, and inactive accounts return `401`. |
+| `POST /api/auth/logout` | `{}` returns `204`, revokes the presented session if present, and clears the cookie. |
+| `GET /api/auth/me` | Returns `200` with the authenticated employee or `401` for a missing, invalid, expired, or revoked session or an inactive account. |
+| `POST /api/auth/password-reset/request` | `{ email }` returns an empty `202` for any syntactically valid address within rate limits. Active account owners receive a link if one is due. |
+| `POST /api/auth/password-reset/confirm` | `{ token, password }` returns `204` and requires a fresh login. Passwords must contain at least 15 Unicode code points and at most 128 UTF-16 code units. An invalid, expired, or consumed token returns `400`. |
+| `GET /api/employees?afterId=123&limit=50` | HR only. Returns `{ items, nextAfterId }` in ascending ID order, including inactive accounts. Both parameters are optional, and the limit is 1–100. |
+| `GET /api/employees/:id` | HR only. Returns an employee or `404`. |
+| `POST /api/employees` | HR only. Returns `201` with the new employee. Requires `employeeNumber`, `fullName`, `email`, `departmentId`, and `workTimezone`. The initial role is `EMPLOYEE`, and `isActive` defaults to `true`. |
+| `PATCH /api/employees/:id` | HR only. Returns `200` with the updated employee. Accepts the same fields plus role changes on existing accounts. Send `{ "isActive": false }` to deactivate an account and preserve historical references. |
+| `DELETE /api/employees/:id` | HR only. Returns `204` after deactivation and preserves the employee record and its historical references. |
+| `GET /api/departments` | HR only. Returns the department IDs, codes, and names for employee forms. |
+
+Employee responses contain `id`, `employeeNumber`, `fullName`, `email`, `departmentId`, `role`, `isActive`, `workTimezone`, `createdAt`, and `updatedAt`. Audit timestamps are UTC. Employee numbers use 1–32 letters, digits, periods, underscores, or hyphens and start with a letter or digit. Email is trimmed and lowercased. The allowed timezones are `Asia/Jakarta`, `Asia/Makassar`, and `Asia/Jayapura`. Invalid fields or department references yield `400`. Duplicate employee numbers or emails yield `409`. An authenticated employee without HR privileges receives `403` on HR routes. HR admins can promote or demote other employees. Workforce rejects self-deactivation and self-demotion.
+
+### Session and reset lifecycle
+
+- HTTPS uses an eight-hour, host-only `__Host-wfh_session` cookie with `Secure`, `HttpOnly`, `SameSite=Strict`, and `Path=/`. The loopback HTTP cookie is named `wfh_local_session`. Each login issues an independent 256-bit random session token, and Workforce stores its SHA-256 digest.
+- Workforce resolves the current role from MySQL for protected requests. Password reset, role changes, active-status changes, and email changes revoke all of the affected employee’s sessions and clear any outstanding reset credential in the same transaction. An email change also clears the old password so the owner of the new mailbox must set one. Passwords use salted scrypt.
+- Reset emails link to `/reset-password#token=…` on the configured origin. The future React page should extract and clear the fragment, use a no-referrer policy, and send the token only in the JSON confirmation body. Workforce accepts one outstanding token per employee for 30 minutes and sends the email asynchronously. Delivery currently runs in-process. A provider failure is logged without request data, and the user can retry within the rate limits. Authentication limits are per source, account where applicable, and service instance.
+- For future attendance routes, the gateway can call the service-authenticated `GET /internal/auth/me` to get the employee ID and current role. The gateway builds this request from its own service key and the browser session cookie.
+
+### Verify authentication and roles
+
+Run the following from the repository root against a disposable MySQL database with the Workforce migrations applied and its CA certificate configured. The integration suite starts both APIs, signs in with test accounts, checks access for both roles, follows a password reset, and checks that revoked sessions get `401`. It captures the outgoing Resend request in memory, so you can run it without a mail account.
+
+```bash
+npm run build -w apps/api-gateway
+WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w apps/workforce-service
+```
 
 ## Implementation Status
 
@@ -178,10 +253,10 @@ Photographic evidence is intended to support attendance recording rather than pr
 | Docker and MySQL infrastructure | Completed |
 | Inter-service health communication | Completed |
 | TypeORM integration and local database TLS | Completed |
-| Workforce schema and service migration tooling | Implemented |
-| Authentication and RBAC | Planned |
-| Employee master-data management | Planned |
-| Attendance business logic | Planned |
+| Workforce schema and service migration tooling | Completed |
+| Authentication and basic RBAC | Gateway and Workforce APIs implemented for employees and HR admins |
+| Employee master-data management | Implemented |
+| Attendance  schema and attendance business logic | Planned |
 | Photo evidence and cryptography | Planned |
 | Employee and HR interfaces | Planned |
 | Automated testing and CI/CD | Planned |
