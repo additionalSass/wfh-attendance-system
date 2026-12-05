@@ -1,6 +1,6 @@
 # Database design and migrations
 
-The Workforce service owns `workforce_db`. The Attendance service owns `attendance_db`. Each service uses its own MySQL account and migration history. Future attendance records can store the Workforce employee ID as an application-level reference. Only the Workforce schema declares foreign keys to Workforce tables.
+The Workforce service owns `workforce_db`. The Attendance service owns `attendance_db`. Each service uses its own MySQL account and migration history. Attendance records use the Workforce employee and department IDs as external references. Only the Workforce schema declares foreign keys to Workforce tables.
 
 | Workforce table | Design |
 | --- | --- |
@@ -13,7 +13,7 @@ Department codes, employee numbers, and email addresses compare case-insensitive
 
 ## Apply migrations
 
-From the repository root, follow the [local setup](../README.md#configure-environment-variables) to configure `.env`, start MySQL, and copy its CA certificate. A fresh Compose volume provisions both service databases and their accounts. With an existing volume, use its existing credentials and current CA certificate.
+From the repository root, follow the [local setup](../README.md#configure-environment-variables) to configure `.env`, start MySQL, and copy its CA certificate. A fresh Compose volume provisions both service databases and their accounts. With an existing volume, use its existing credentials and current CA certificate. Attendance defaults to `secrets/mysql-ca.pem`. Set `ATTENDANCE_DB_CA_FILE` to an absolute path for a separate trusted CA, as the disposable runner does.
 
 ```bash
 npm run build -w apps/workforce-service
@@ -29,11 +29,13 @@ npm exec -w apps/workforce-service -- typeorm schema:log -d dist/database/data-s
 
 ```bash
 npm run build -w apps/attendance-service
+npm run migration:show -w apps/attendance-service
 npm run migration:run -w apps/attendance-service
 npm run migration:show -w apps/attendance-service
+npm exec -w apps/attendance-service -- typeorm schema:log -d dist/database/data-source.js
 ```
 
-Attendance has an empty `migrations` table until its first domain migration. The TypeORM CLI runs compiled ESM and uses the same database and TLS options as the corresponding NestJS application. Run migrations explicitly before starting the services against a new database. Schema synchronization is disabled. [TypeORM migration commands](https://typeorm.io/docs/migrations/executing/)
+TypeORM status may create its migration history table on a fresh database. For a strictly read-only inventory use MySQL’s `SHOW TABLES` first. Before applying, compare status with the tables present using the independent MySQL commands below. Investigate any unexpected domain tables or partial DDL before proceeding. After applying, expect `[X] AttendanceFoundation1796428802000` and eight domain tables alongside `migrations`. A second forward run has no pending migrations. The read-only `schema:log` should propose no changes. MySQL CHECK constraints are defined by the migration and exercised by the disposable suite. The TypeORM CLI runs compiled ESM and uses the same database and TLS options as the corresponding NestJS application. Run migrations explicitly before starting the services against a new database. Schema synchronization is disabled. [TypeORM migration commands](https://typeorm.io/docs/migrations/executing/)
 
 MySQL implicitly commits DDL. Run one migrator per database and inspect the schema and migration history if a run fails mid-migration. Reverting the password reset migration drops outstanding reset credentials. Reverting the initial Workforce migration drops its three domain tables and their data. [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
@@ -50,7 +52,28 @@ docker compose exec mysql mysql --protocol=TCP --host=127.0.0.1 \
 docker compose exec mysql mysql --protocol=TCP --host=127.0.0.1 \
   --ssl-mode=VERIFY_CA --ssl-ca=/var/lib/mysql/ca.pem \
   --user=attendance_app -p attendance_db \
-  --execute="SELECT DATABASE(), @@session.time_zone; SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version', 'Ssl_cipher'); SHOW TABLES; SELECT name FROM migrations;"
+  --execute="SELECT DATABASE(), @@session.time_zone; SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version', 'Ssl_cipher'); SHOW TABLES; SELECT name FROM migrations; SHOW CREATE TABLE attendance_sessions; SHOW CREATE TABLE attendance_events; SHOW CREATE TABLE photo_evidence; SHOW CREATE TABLE evidence_reviews;"
 ```
 
 Expect `+00:00` and nonempty TLS version and cipher fields on both connections. The Workforce definitions show the keys and constraints. The Attendance query confirms its independent migration history.
+
+If this is a fresh, uninitialized Attendance database, start with `SHOW TABLES` alone. The detailed queries above require the tables to exist.
+
+### Attendance runtime grants
+
+The existing local Attendance account owns its schema and can run DDL. An operator can install the scoped role in the migrated Attendance database with the default Compose names. [Attendance writer grants](../infrastructure/mysql/attendance-writer.sql)
+
+```bash
+docker compose cp infrastructure/mysql/attendance-writer.sql mysql:/tmp/attendance-writer.sql
+docker compose exec mysql mysql -u root -p attendance_db --execute="SOURCE /tmp/attendance-writer.sql"
+```
+
+Grant `attendance_writer` as the default role of a dedicated Attendance login without broader privileges. Use its credentials for the application and the schema-owner credentials for the migration CLI. The role permits inserts, assignment closure and evidence lifecycle changes. It prevents editing punches and final reviews, and leaves their official times to the database. The test runner provisions and exercises this role on its own database. The role script is an operator step and the default Compose account still has its existing owner grants.
+
+### Disposable-only rollback verification
+
+```bash
+npm run test:schema -w apps/attendance-service
+```
+
+This is the rollback check. It applies the migration, checks a second application is a no-op, calls TypeORM's `undoLastMigration()`, verifies only the empty migration history remains, and reapplies. The runner also checks the compiled CLI and compares the entities with the migrated schema. The test requires the newly created server UUID, test schema/account, TLS, MySQL 8.4 and an empty schema before running DDL. The migration's `down` drops all eight tables in reverse dependency order. Never use it on a working Attendance database. Individual DDL statements can commit even if a subsequent statement fails. See the [Attendance design and verification record](attendance-schema.md).

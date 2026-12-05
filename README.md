@@ -227,7 +227,7 @@ Keep passwords, session cookies, and emailed tokens out of terminal history and 
 | `DELETE /api/employees/:id` | HR only. Returns `204` after deactivation and preserves the employee record and its historical references. |
 | `GET /api/departments` | HR only. Returns the department IDs, codes, and names for employee forms. |
 
-Employee responses contain `id`, `employeeNumber`, `fullName`, `email`, `departmentId`, `role`, `isActive`, `workTimezone`, `createdAt`, and `updatedAt`. Audit timestamps are UTC. Employee numbers use 1–32 letters, digits, periods, underscores, or hyphens and start with a letter or digit. Email is trimmed and lowercased. The allowed timezones are `Asia/Jakarta`, `Asia/Makassar`, and `Asia/Jayapura`. Invalid fields or department references yield `400`. Duplicate employee numbers or emails yield `409`. An authenticated employee without HR privileges receives `403` on HR routes. HR admins can promote or demote other employees. Workforce rejects self-deactivation and self-demotion.
+Employee responses contain `id`, `employeeNumber`, `fullName`, `email`, `departmentId`, `role`, `isActive`, `workTimezone`, `createdAt`, and `updatedAt`. Audit timestamps are UTC. Employee numbers use 1–32 letters, digits, periods, underscores, or hyphens and start with a letter or digit. Email is trimmed and lowercased. The allowed timezones are `Asia/Jakarta`, `Asia/Makassar`, and `Asia/Jayapura`. Invalid fields or department references yield `400`. Duplicate employee numbers or emails yield `409`. An authenticated employee without HR privileges receives `403` on HR routes. HR admins can promote or demote other employees. Workforce rejects self-deactivation and self-demotion. The assessment specifies who can create accounts but leaves authority to change another account’s role open. Confirm this policy before deployment.
 
 ### Session and reset lifecycle
 
@@ -245,25 +245,33 @@ npm run build -w apps/api-gateway
 WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w apps/workforce-service
 ```
 
-## Implementation Status
+## Implementation status
 
-| Milestone | Status |
+| Phase | Scope and status |
 |---|---|
-| Project scaffolding and monorepo setup | Completed |
-| Docker and MySQL infrastructure | Completed |
-| Inter-service health communication | Completed |
-| TypeORM integration and local database TLS | Completed |
-| Workforce schema and service migration tooling | Completed |
-| Authentication and basic RBAC | Gateway and Workforce APIs implemented for employees and HR admins |
-| Employee master-data management | Implemented |
-| Attendance  schema and attendance business logic | Planned |
-| Photo evidence and cryptography | Planned |
-| Employee and HR interfaces | Planned |
-| Automated testing and CI/CD | Planned |
+| 1 | Completed. npm workspaces, TypeScript/ESM, NestJS services and React scaffold. |
+| 2 | Service-owned MySQL databases and gateway health communication implemented. Compose currently runs only MySQL. Application containers remain for Phase 8. |
+| 3A–3C | TypeORM integration, local database TLS, Workforce schema and forward migration tooling implemented. Production hostname verification remains outstanding. |
+| 4A | Authentication, password setup/reset, logout, RBAC, first-admin provisioning and HR employee CRUD implemented. |
+| **4B** | **Attendance database foundation implemented.** Versioned shifts, assignments, occurrence snapshots, punches, photo metadata, final reviews, scoped retry receipts and access/decision audit. |
+| 5 | Planned. Attendance and review APIs, trusted identity, CICO pairing, lateness, recorded duration, idempotency and HR monitoring filters. |
+| 6 | Planned. Actual image/face-presence validation, private storage/retrieval, ML-KEM-768 with authenticated encryption, cleanup and retention. |
+| 7 | Planned. React login/reset, camera permission/capture/retake, manual upload, history, HR directory, monitoring and review. HR can review evidence and read historical punches. |
+| 8 | Planned. Application containers, HTTPS, cross-application and performance tests, GitHub Actions, demonstration and delivery. |
 
-## Documentation
+Tests accompany each phase. Employee and HR attendance screens arrive in Phase 7.
 
-Detailed requirements, architectural decisions, database design, security considerations, and test results will be maintained in the `docs/` directory throughout implementation.
+### Try the Phase 4B check
+
+With dependencies installed and Docker running, use Bash and OpenSSL to run this check from the repository root.
+
+```bash
+npm run test:schema -w apps/attendance-service
+```
+
+This command starts a separate MySQL 8.4 instance, uses its own credentials and CA, exercises the migration in both directions and checks sample shifts. Look for the passing Vitest summary and the runtime-grants success message. Its temporary container is removed on exit. The check can run with the development database stopped.
+
+For an existing database, start with the MySQL inspection and migration status commands in [Database design and migrations](docs/database.md). The [Attendance design and verification record](docs/attendance-schema.md) explains what the database enforces, how overnight attendance works, the open break policy and the remaining work.
 
 ## Project Context
 

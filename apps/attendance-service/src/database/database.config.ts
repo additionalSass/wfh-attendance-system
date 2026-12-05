@@ -2,6 +2,19 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSourceOptions } from 'typeorm';
+import {
+  AttendanceSession,
+  ShiftAssignment,
+  ShiftPolicyVersion,
+} from './entities/schedule.entity.js';
+import {
+  AttendanceEvent,
+  PhotoEvidence,
+  EvidenceReview,
+  AttendanceReceipt,
+  EvidenceAudit,
+} from './entities/evidence.entity.js';
+import { AttendanceFoundation1796428802000 } from './migrations/1796428802000-attendance-foundation.js';
 
 export const databaseEnvFile = fileURLToPath(
   new URL('../../../../.env', import.meta.url),
@@ -22,15 +35,28 @@ export function createDatabaseOptions(
     password: config.getOrThrow<string>('ATTENDANCE_DB_PASSWORD'),
     database: config.getOrThrow<string>('ATTENDANCE_DB_NAME'),
     timezone: 'Z',
-    entities: [],
-    migrations: [],
+    dateStrings: ['DATE'],
+    entities: [
+      ShiftPolicyVersion,
+      ShiftAssignment,
+      AttendanceSession,
+      AttendanceEvent,
+      PhotoEvidence,
+      EvidenceReview,
+      AttendanceReceipt,
+      EvidenceAudit,
+    ],
+    migrations: [AttendanceFoundation1796428802000],
     migrationsTransactionMode: 'none',
     migrationsRun: false,
     synchronize: false,
     logging: false,
     poolSize: 5,
     ssl: {
-      ca: readFileSync(databaseCaFile, 'utf8'),
+      ca: readFileSync(
+        config.get<string>('ATTENDANCE_DB_CA_FILE') ?? databaseCaFile,
+        'utf8',
+      ),
       rejectUnauthorized: true,
       verifyIdentity: false,
     },
