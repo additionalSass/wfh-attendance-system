@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import { Department } from '../database/entities/department.entity.js';
 import { Employee } from '../database/entities/employee.entity.js';
@@ -38,6 +38,22 @@ export class EmployeesService {
       items,
       nextAfterId: employees.length > limit ? items.at(-1)?.id : null,
     };
+  }
+
+  async summaries(lookup: string | number[]) {
+    return this.db.manager.find(Employee, {
+      select: {
+        id: true,
+        employeeNumber: true,
+        fullName: true,
+        isActive: true,
+      },
+      where:
+        typeof lookup === 'string'
+          ? { employeeNumber: lookup }
+          : { id: In(lookup) },
+      take: 100,
+    });
   }
 
   async departments() {

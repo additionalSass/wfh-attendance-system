@@ -8,6 +8,8 @@ This project aims to provide a work-from-home attendance platform for employees 
 
 The application is designed to support Indonesian working environments, multiple time zones, configurable work schedules, photographic attendance evidence, and role-based access control.
 
+Phase 5 implements the attendance backend, including scheduling, CICO, HR monitoring and manual-evidence review. Real photo preparation is the Phase 6 dependency. An eligible new punch on the normal service returns `503 EVIDENCE_UNAVAILABLE`. The disposable demonstration exercises successful transactions with an injected test provider. [Run the demonstration](docs/phase5-verification.md) · [Attendance API](docs/attendance-api.md)
+
 ## Fundamental Project Objectives
 
 - Implement a maintainable microservices architecture using NestJS.
@@ -89,7 +91,7 @@ npm ci
 ### Configure Environment Variables
 
 ```bash
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 Configure the required local database credentials in `.env`. The database initialization script expects application database passwords consisting of 48 lowercase hexadecimal characters.
@@ -125,6 +127,10 @@ Both domain services use TLS for database connections with certificate authority
 ### Apply Database Migrations
 
 Follow the [database setup and verification commands](docs/database.md) to initialize each service schema and verify MySQL TLS. For sign-in and employee management, configure the Workforce service key and email sender in [Workforce authentication and employee management](#workforce-authentication-and-employee-management).
+
+### Configure Attendance runtime access
+
+After migration, provision the dedicated `attendance_runtime` login and configure the service CA, gateway client certificate and Attendance server certificate. Existing local environments need the new runtime password, certificate paths and an HTTPS Attendance service URL. [Local setup steps](docs/phase5-verification.md#start-local-services)
 
 ### Start Applications
 
@@ -234,7 +240,7 @@ Employee responses contain `id`, `employeeNumber`, `fullName`, `email`, `departm
 - HTTPS uses an eight-hour, host-only `__Host-wfh_session` cookie with `Secure`, `HttpOnly`, `SameSite=Strict`, and `Path=/`. The loopback HTTP cookie is named `wfh_local_session`. Each login issues an independent 256-bit random session token, and Workforce stores its SHA-256 digest.
 - Workforce resolves the current role from MySQL for protected requests. Password reset, role changes, active-status changes, and email changes revoke all of the affected employee’s sessions and clear any outstanding reset credential in the same transaction. An email change also clears the old password so the owner of the new mailbox must set one. Passwords use salted scrypt.
 - Reset emails link to `/reset-password#token=…` on the configured origin. The future React page should extract and clear the fragment, use a no-referrer policy, and send the token only in the JSON confirmation body. Workforce accepts one outstanding token per employee for 30 minutes and sends the email asynchronously. Delivery currently runs in-process. A provider failure is logged without request data, and the user can retry within the rate limits. Authentication limits are per source, account where applicable, and service instance.
-- For future attendance routes, the gateway can call the service-authenticated `GET /internal/auth/me` to get the employee ID and current role. The gateway builds this request from its own service key and the browser session cookie.
+- For each protected Attendance request, the gateway calls the service-authenticated `GET /internal/auth/me` to get the employee ID and current role. The gateway builds this request from its own service key and the browser session cookie.
 
 ### Verify authentication and roles
 
@@ -253,13 +259,21 @@ WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w apps/workforce-service
 | 2 | Service-owned MySQL databases and gateway health communication implemented. Compose currently runs only MySQL. Application containers remain for Phase 8. |
 | 3A–3C | TypeORM integration, local database TLS, Workforce schema and forward migration tooling implemented. Production hostname verification remains outstanding. |
 | 4A | Authentication, password setup/reset, logout, RBAC, first-admin provisioning and HR employee CRUD implemented. |
-| **4B** | **Attendance database foundation implemented.** Versioned shifts, assignments, occurrence snapshots, punches, photo metadata, final reviews, scoped retry receipts and access/decision audit. |
-| 5 | Planned. Attendance and review APIs, trusted identity, CICO pairing, lateness, recorded duration, idempotency and HR monitoring filters. |
-| 6 | Planned. Actual image/face-presence validation, private storage/retrieval, ML-KEM-768 with authenticated encryption, cleanup and retention. |
+| 4B | Completed and reverified. The eight Attendance tables, historical snapshots, constraints and writer grants support the Phase 5 runtime. |
+| **5** | **Implemented and verified on disposable TLS MySQL 8.4.13.** Per-request Workforce identity, pinned gateway mTLS, schedule administration, transactional CICO, 24-hour replay, employee history, HR monitoring and manual review. Includes concurrency tests and preliminary backend measurements. |
+| **6** | **Next.** Real image and face-presence validation, private storage/retrieval, ML-KEM-768 with authenticated encryption, reconciliation and retention. |
 | 7 | Planned. React login/reset, camera permission/capture/retake, manual upload, history, HR directory, monitoring and review. HR can review evidence and read historical punches. |
 | 8 | Planned. Application containers, HTTPS, cross-application and performance tests, GitHub Actions, demonstration and delivery. |
 
 Tests accompany each phase. Employee and HR attendance screens arrive in Phase 7.
+
+### Verify Phase 5
+
+```bash
+npm run test:phase5 -w apps/attendance-service
+```
+
+The runner creates disposable infrastructure, tests the gateway and both services, and prints throughput, latency percentiles and query plans. [Verification guide and measured results](docs/phase5-verification.md)
 
 ### Try the Phase 4B check
 

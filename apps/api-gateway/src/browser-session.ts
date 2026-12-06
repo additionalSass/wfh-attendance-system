@@ -20,7 +20,10 @@ export function browserSession() {
   if (
     !origin ||
     origin.href !== `${origin.origin}/` ||
-    (!secure && (origin.protocol !== 'http:' || !isLoopback(origin.hostname)))
+    (!secure &&
+      (process.env.NODE_ENV === 'production' ||
+        origin.protocol !== 'http:' ||
+        !isLoopback(origin.hostname)))
   ) {
     throw new ServiceUnavailableException('Browser access is unavailable');
   }
@@ -58,8 +61,12 @@ export class BrowserRequestGuard implements CanActivate {
       if (request.get('origin') !== browserSession().origin) {
         throw new ForbiddenException('Origin is not allowed');
       }
-      if (request.method !== 'DELETE' && !request.is('application/json')) {
-        throw new UnsupportedMediaTypeException('Use application/json');
+      const binary = /^\/api\/attendance\/check-(in|out)\/?$/iu.test(
+        request.path,
+      );
+      const media = binary ? 'application/octet-stream' : 'application/json';
+      if (request.method !== 'DELETE' && !request.is(media)) {
+        throw new UnsupportedMediaTypeException('Use ' + media);
       }
     }
     return true;

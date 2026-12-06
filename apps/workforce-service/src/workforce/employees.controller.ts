@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -40,6 +41,27 @@ export class EmployeesController {
       afterId === undefined ? 0 : positiveId(afterId, 'afterId'),
       limit === undefined ? 50 : positiveId(limit, 'limit', 100),
     );
+  }
+
+  @Get('employee-summaries')
+  summaries(@Query() query: unknown) {
+    const q = fields(query, ['ids', 'employeeNumber']);
+    if (
+      typeof q.employeeNumber === 'string' &&
+      /^[a-z0-9][a-z0-9._-]{0,31}$/iu.test(q.employeeNumber) &&
+      q.ids === undefined
+    )
+      return this.employees.summaries(q.employeeNumber);
+    if (
+      typeof q.ids !== 'string' ||
+      q.employeeNumber !== undefined ||
+      q.ids.length > 1099
+    )
+      throw new BadRequestException('Invalid employee lookup');
+    const ids = q.ids.split(',').map((v) => positiveId(v));
+    if (ids.length > 100)
+      throw new BadRequestException('Invalid employee lookup');
+    return this.employees.summaries(ids);
   }
 
   @Get('employees/:id')

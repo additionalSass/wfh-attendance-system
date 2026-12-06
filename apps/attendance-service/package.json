@@ -22,6 +22,7 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "test:phase5": "bash test/disposable-mysql.sh phase5",
     "test:schema": "bash test/disposable-mysql.sh"
   },
   "dependencies": {

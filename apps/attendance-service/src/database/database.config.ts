@@ -26,13 +26,18 @@ const databaseCaFile = new URL(
 
 export function createDatabaseOptions(
   config: ConfigService,
-): DataSourceOptions {
+  runtime = false,
+): Extract<DataSourceOptions, { type: 'mysql' | 'mariadb' }> {
   return {
     type: 'mysql',
     host: config.getOrThrow<string>('MYSQL_HOST'),
     port: Number(config.getOrThrow('MYSQL_PORT')),
-    username: config.getOrThrow<string>('ATTENDANCE_DB_USER'),
-    password: config.getOrThrow<string>('ATTENDANCE_DB_PASSWORD'),
+    username: runtime
+      ? 'attendance_runtime'
+      : config.getOrThrow<string>('ATTENDANCE_DB_USER'),
+    password: config.getOrThrow<string>(
+      runtime ? 'ATTENDANCE_RUNTIME_PASSWORD' : 'ATTENDANCE_DB_PASSWORD',
+    ),
     database: config.getOrThrow<string>('ATTENDANCE_DB_NAME'),
     timezone: 'Z',
     dateStrings: ['DATE'],

@@ -7,6 +7,6 @@ export function serviceUrl(service: 'WORKFORCE' | 'ATTENDANCE') {
     process.env[`${service}_URL`] ?? process.env[`${service}_SERVICE_URL`];
   return (
     configured?.replace('$' + `{${service}_PORT}`, port) ??
-    `http://127.0.0.1:${port}`
+    `${service === 'ATTENDANCE' ? 'https' : 'http'}://127.0.0.1:${port}`
   );
 }

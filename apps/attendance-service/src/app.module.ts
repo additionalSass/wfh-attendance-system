@@ -1,5 +1,17 @@
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { APP_GUARD, APP_FILTER } from '@nestjs/core';
+import { GatewayPeer, HrGuard, IdentityGuard } from './attendance/access.js';
+import { AttendanceErrors } from './attendance/errors.js';
+import { EmployeeAttendance, HrAttendance } from './attendance/controllers.js';
+import { AttendanceReads } from './attendance/attendance-reads.js';
+import { AttendanceWrites } from './attendance/attendance-writes.js';
+import { Scheduling } from './attendance/schedule.js';
+import {
+  EvidencePreparation,
+  UnavailableEvidence,
+} from './attendance/evidence.js';
+import { RuntimeGrants } from './database/runtime-grants.js';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -17,13 +29,24 @@ import {
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        ...createDatabaseOptions(config),
+        ...createDatabaseOptions(config, true),
         retryAttempts: 3,
         retryDelay: 2000,
       }),
     }),
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: [AppController, EmployeeAttendance, HrAttendance],
+  providers: [
+    AppService,
+    RuntimeGrants,
+    AttendanceReads,
+    AttendanceWrites,
+    Scheduling,
+    IdentityGuard,
+    HrGuard,
+    { provide: APP_GUARD, useClass: GatewayPeer },
+    { provide: APP_FILTER, useClass: AttendanceErrors },
+    { provide: EvidencePreparation, useClass: UnavailableEvidence },
+  ],
 })
 export class AppModule {}

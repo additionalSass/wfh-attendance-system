@@ -14,6 +14,16 @@ export class RequestErrors implements ExceptionFilter {
           ? 'Resource not found'
           : error.message;
     response.set('Cache-Control', 'no-store');
-    response.status(status).json({ statusCode: status, message });
+    const detail = error.getResponse();
+    const code =
+      typeof detail === 'object' && 'code' in detail ? detail.code : undefined;
+    const attendance = /^\/api\/(hr\/)?attendance(?:\/|$)/u.test(
+      host.switchToHttp().getRequest().url,
+    );
+    response.status(status).json({
+      statusCode: status,
+      message,
+      code: code ?? (attendance ? 'REQUEST_REJECTED' : undefined),
+    });
   }
 }

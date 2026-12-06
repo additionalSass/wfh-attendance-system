@@ -15,6 +15,7 @@ export class WorkforceClient {
     request: Request,
     path: string,
     body?: unknown,
+    method = request.method === 'HEAD' ? 'GET' : request.method,
   ): Promise<unknown> {
     const service = URL.parse(serviceUrl('WORKFORCE'));
     const key = process.env.WORKFORCE_SERVICE_KEY ?? '';
@@ -38,26 +39,19 @@ export class WorkforceClient {
     let upstream: globalThis.Response;
     try {
       upstream = await fetch(new URL(`/internal/${path}`, service), {
-        method: request.method === 'HEAD' ? 'GET' : request.method,
+        method,
         headers,
         body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(6000),
       });
     } catch (error) {
-  if (
-    error instanceof Error &&
-    error.name === 'TimeoutError'
-  ) {
-    throw new GatewayTimeoutException(
-      'Workforce request timed out',
-    );
-  }
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new GatewayTimeoutException('Workforce request timed out');
+      }
 
-  throw new BadGatewayException(
-    'Workforce communication failed',
-  );
-}
+      throw new BadGatewayException('Workforce communication failed');
+    }
     if (upstream.status === 204) return undefined;
     const payload: unknown = await upstream.json().catch(() => undefined);
     if (upstream.ok) {

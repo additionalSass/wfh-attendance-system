@@ -15,7 +15,7 @@ erDiagram
     photo_evidence ||--o{ evidence_audit : records_action
 ```
 
-The diagram shows database cardinalities. Phase 5 will commit exactly one photo metadata row per event. All foreign keys stay within Attendance and restrict deletion and key updates.
+The diagram shows database cardinalities. Phase 5 commits exactly one photo metadata row per event. All foreign keys stay within Attendance and restrict deletion and key updates.
 
 | Table | What a row records | Keys and intended reads |
 |---|---|---|
@@ -34,30 +34,24 @@ Employee, department and reviewer IDs match Workforce's `INT UNSIGNED` keys. All
 
 The normal schedule is 08:00–17:00. Policies may specify other times and grace. The project supports Asia/Jakarta, Asia/Makassar and Asia/Jayapura. Each employee has at most one shift starting per work date, one check-in and one checkout. Split shifts and break punches are outside this assessment.
 
-MySQL uses UTC `DATETIME(6)` for instants. Compose sets the session zone to `+00:00`. mysql2 uses `timezone: 'Z'` and reads `DATE` as a calendar string. The event, review and audit entities omit the time columns on insert so the database clock supplies them. Phase 5 must ignore browser and EXIF times. JavaScript Date projections have millisecond precision. Use SQL arithmetic or `DATE_FORMAT(..., '%Y-%m-%dT%H:%i:%s.%fZ')` for exact elapsed time and six-digit UTC receipts. Avoid reading a Date and writing it back to an authoritative instant.
+MySQL uses UTC `DATETIME(6)` for instants. Compose sets the session zone to `+00:00`. mysql2 uses `timezone: 'Z'` and reads `DATE` as a calendar string. The event, review and audit entities omit the time columns on insert so the database clock supplies them. Attendance assigns official punch times in MySQL. JavaScript Date projections have millisecond precision. Use SQL arithmetic or `DATE_FORMAT(..., '%Y-%m-%dT%H:%i:%s.%fZ')` for exact elapsed time and six-digit UTC receipts. Avoid reading a Date and writing it back to an authoritative instant.
 
-Recorded elapsed time is checkout minus check-in. The normal shift spans nine elapsed hours. An eight-hour net day requires a break rule. Net hours, unpaid breaks, overtime and full-day thresholds remain open for Phase 5.
+Recorded elapsed time is checkout minus check-in. The normal shift spans nine elapsed hours. An eight-hour net day requires a break rule. Net hours, unpaid breaks, overtime and full-day thresholds remain open employer policies.
 
 | Engineering assumption | Anchor and example |
 |---|---|
 | 5,000 employees | At most 10,000 punches/photos per fully attended work date. Capacity still needs measurement. |
 | Photo bytes for 30 days | Expiry is the original event instant plus 30 UTC days. A February 29, 2024 punch at 13:01:02.123456Z expires March 30 at that instant of day. Review does not extend expiry. Confirm object deletion, then mark its metadata PURGED. Keep the event, photo metadata, review and audit. |
 | Attendance metadata for 12 calendar months | First eligible at local midnight on `DATE_ADD(work_date, INTERVAL 12 MONTH)` in the saved zone, including incomplete shifts. MySQL clamps February 29, 2024 to February 28, 2025. March 1, 2023 advances to March 1, 2024 across leap day (366 days). Delete eligible dependent metadata in FK order. |
-| Retry window | Phase 5 must publish the supported retry window and populate receipt expiry. Keep it within metadata retention. Expired receipts can be retired independently. |
+| Retry window | 24 hours from the database instant at receipt insertion. An expired retained key conflicts. Phase 6 can retire expired receipts independently of attendance metadata. |
 
 Retention windows still require employer confirmation.
 
-## Write and authorization contract for Phase 5
+## Runtime ownership and transactions
 
-1. The gateway extracts the browser session cookie. Its Workforce client builds `GET /internal/auth/me` with a bearer session token and its own `x-workforce-service-key`. Workforce checks the key and resolves an active employee with a live, unexpired, unrevoked session. Use the returned `id`, `departmentId`, `workTimezone`, `role` and `isActive`. The assigned zone governs the shift. At creation, copy the employee's department and the assignment's policy, zone, grace and planned UTC bounds into the occurrence.
-2. Authenticate the gateway to Attendance on a private, authenticated channel before accepting its per-request identity. One Phase 5 option is mutually authenticated TLS with a pinned gateway service identity. The gateway must discard client identity/role headers and send only freshly verified context. Keep the Workforce key on its existing hop. Fail closed when identity, authorization or the trusted channel cannot be established.
-3. Serialize assignment changes per employee, including the first assignment. For example, acquire an employee-scoped MySQL named lock on a pinned connection, check for range overlap, close or insert assignments, commit, then release the lock. Unique start dates cannot reject intersecting ranges with different starts. Freeze published versions and close assignments prospectively.
-4. Resolve the target occurrence and check ownership. In one transaction look for the scoped receipt. Compare a server-computed fingerprint of canonical request fields, target and photo digest. A matching key and fingerprint returns the original committed receipt. A different fingerprint returns a conflict. Replay uses immutable event/decision fields.
-5. Insert a first occurrence under the employee/work-date unique key. On a uniqueness race or deadlock, roll back and re-read the winning receipt/session in a fresh, bounded retry. Lock an existing session with `SELECT ... FOR UPDATE` before a conflicting punch. Resolve overnight checkout against the original session. Require prior check-in, ordered server times and the same employee. Allow checkout while check-in evidence is pending or rejected. Never invent a missing punch.
-6. Insert the event, its photo metadata and the scoped receipt atomically. The photo PK prevents a second photo. The transaction supplies the guarantee that every committed punch has one. A receipt uniqueness race rolls back the losing transaction before replay/conflict comparison. An unrelated key for an already recorded punch is a business conflict.
-7. For review, authenticate current HR_ADMIN, lock the photo, check manual source, technical eligibility and pending status. Insert the final decision, audit and receipt together. A second decision conflicts. HR cannot edit a punch, replace a photo or reverse a decision. Authorize and audit photo access before releasing private content.
+The Attendance process connects as `attendance_runtime` with the scoped `attendance_writer` role. Operators run migrations through the separate schema account. Column grants reserve official punch, decision and audit times for MySQL, and limit updates to assignment closure and evidence lifecycle. [Runtime grant setup](database.md#attendance-runtime-grants)
 
-DB checks enforce row shape, required fields, enums (strict SQL mode), references and uniqueness. Cross-row time ordering, effective dates, review authorization and storage transitions require the service. Entity mappings exclude factual fields from normal updates. The scoped `attendance_writer` database role permits append-only policies, occurrences, punches, final decisions, audit and receipts. Column-level grants limit updates to assignment closure and evidence lifecycle. The role cannot override official event, decision or audit timestamps. The existing schema-owner account can still issue direct SQL updates. Give application traffic a separate login with only the writer role, and reserve deletes/DDL for retention and migration operations. [Runtime grant setup](database.md#attendance-runtime-grants)
+Phase 5 implements employee-scoped serialization for assignments and punches, atomic event/photo/receipt writes, row-locked manual review and immutable-result replay. The gateway resolves current Workforce identity and sends its verified projection over mTLS. [API, sequences and transaction rules](attendance-api.md)
 
 ## Evidence contract for Phase 6
 
@@ -84,4 +78,4 @@ Verified on December 5, 2026 with Node 26.14.0, npm 12.2.3, NestJS core 12.6.3, 
 
 Read-only connection attempts to both configured development databases returned `ECONNREFUSED`. Compose had no running project service or matching project volume here. Their applied histories remain unknown. All DDL, fixture writes, role provisioning and rollback checks for this verification used disposable databases.
 
-Earlier test runs exposed a failed CA copy from Docker tmpfs, a connection timeout while running multiple suites, a mysql2 comparison returned as a string and unsupported object expansion in a fixture insert. The final runner reads the public CA inside the new container, runs the database suites serially, and binds fixture columns and values individually. Production hostname verification, runtime concurrency, gateway-to-Attendance revocation, image validation, encryption, retention jobs and load testing remain for their respective phases.
+Earlier test runs exposed a failed CA copy from Docker tmpfs, a connection timeout while running multiple suites, a mysql2 comparison returned as a string and unsupported object expansion in a fixture insert. The final runner reads the public CA inside the new container, runs the database suites serially, and binds fixture columns and values individually. Phase 5 subsequently verified runtime concurrency, revocation through the gateway and preliminary backend performance. [Phase 5 verification record](phase5-verification.md)

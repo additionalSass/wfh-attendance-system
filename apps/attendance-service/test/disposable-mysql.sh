@@ -5,8 +5,7 @@ ca_dir=$(mktemp -d)
 container_id=''
 cleanup() {
   if [[ -n "$container_id" ]]; then docker rm -f "$container_id" >/dev/null; fi
-  rm -f "$ca_dir/ca.pem"
-  rmdir "$ca_dir"
+  rm -rf -- "$ca_dir"
 }
 trap cleanup EXIT
 export MYSQL_HOST=127.0.0.1 ATTENDANCE_DB_NAME=attendance_4b_test ATTENDANCE_DB_USER=attendance_4b_test
@@ -17,7 +16,7 @@ export MYSQL_PASSWORD MYSQL_ROOT_PASSWORD
 container_id=$(docker run -d --tmpfs /var/lib/mysql:rw \
   -p 127.0.0.1::3306 -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD \
   mysql:8.4 --default-time-zone=+00:00 --require-secure-transport=ON \
-  --innodb-buffer-pool-size=64M --performance-schema=OFF --max-connections=20)
+  --innodb-buffer-pool-size=64M --performance-schema=OFF --max-connections=45 --skip-log-bin)
 unset MYSQL_ROOT_PASSWORD
 export ATTENDANCE_DB_PASSWORD="$MYSQL_PASSWORD"
 unset MYSQL_PASSWORD
@@ -38,7 +37,7 @@ done
 docker exec "$container_id" cat /var/lib/mysql/ca.pem > "$ca_dir/ca.pem"
 export ATTENDANCE_SCHEMA_TEST_SERVER ATTENDANCE_DB_CA_FILE="$ca_dir/ca.pem"
 export TZ=America/Los_Angeles
-npm run test:e2e -- --no-file-parallelism
+npm run test:e2e -- attendance-schema --no-file-parallelism
 npm run build
 npm run migration:show
 npm run migration:run
@@ -53,14 +52,14 @@ admin_sql() {
 admin_sql < ../../infrastructure/mysql/attendance-writer.sql
 runtime_password=$(openssl rand -hex 24)
 admin_sql <<SQL
-CREATE USER 'attendance_writer_test'@'%' IDENTIFIED BY '$runtime_password';
-GRANT 'attendance_writer' TO 'attendance_writer_test'@'%';
-SET DEFAULT ROLE 'attendance_writer' TO 'attendance_writer_test'@'%';
+CREATE USER 'attendance_runtime'@'%' IDENTIFIED BY '$runtime_password' REQUIRE SSL;
+GRANT 'attendance_writer' TO 'attendance_runtime'@'%';
+SET DEFAULT ROLE 'attendance_writer' TO 'attendance_runtime'@'%';
 SQL
 runtime_sql() {
   MYSQL_PWD="$runtime_password" docker exec -i -e MYSQL_PWD "$container_id" sh -c '
     exec mysql --protocol=TCP -h127.0.0.1 --ssl-mode=VERIFY_CA --ssl-ca=/var/lib/mysql/ca.pem \
-      -uattendance_writer_test "$MYSQL_DATABASE"'
+      -uattendance_runtime "$MYSQL_DATABASE"'
 }
 runtime_sql <<'SQL'
 START TRANSACTION;
@@ -98,3 +97,37 @@ denied 'DELETE FROM attendance_events'
 denied 'DELETE FROM evidence_reviews'
 denied 'DELETE FROM evidence_audit'
 echo 'Attendance runtime grants passed the append-only and server-time checks.'
+
+
+export ATTENDANCE_RUNTIME_PASSWORD="$runtime_password"
+bash ../../infrastructure/tls/create-local-certs.sh "$ca_dir/service"
+export ATTENDANCE_TLS_CA="$ca_dir/service/ca.pem" ATTENDANCE_TLS_CERT="$ca_dir/service/attendance.pem"
+export GATEWAY_TLS_CERT="$ca_dir/service/gateway.pem" ATTENDANCE_TLS_KEY="$ca_dir/service/attendance.key"
+export GATEWAY_TLS_KEY="$ca_dir/service/gateway.key"
+npm run test:e2e -- test/app.e2e-spec.ts --no-file-parallelism
+if [[ ${1:-} != phase5 ]]; then exit 0; fi
+
+export PHASE5_TEST_SERVER="$ATTENDANCE_SCHEMA_TEST_SERVER"
+export WORKFORCE_DB_NAME=workforce_5_test WORKFORCE_DB_USER=workforce_5_test
+WORKFORCE_DB_PASSWORD=$(openssl rand -hex 24)
+export WORKFORCE_DB_PASSWORD WORKFORCE_DB_CA_FILE="$ca_dir/ca.pem"
+admin_sql <<SQL
+CREATE DATABASE workforce_5_test;
+CREATE USER 'workforce_5_test'@'%' IDENTIFIED BY '$WORKFORCE_DB_PASSWORD' REQUIRE SSL;
+GRANT ALL ON workforce_5_test.* TO 'workforce_5_test'@'%';
+SQL
+npm run build -w api-gateway
+npm run build -w workforce-service
+npm run migration:run -w workforce-service
+denied 'SELECT * FROM workforce_5_test.employees'
+node test/phase5-startup.mjs
+WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w workforce-service -- --no-file-parallelism
+# A CA-signed client with the right EKU and a different leaf exercises the gateway pin.
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=other-service \
+  -keyout "$ca_dir/other.key" -out "$ca_dir/other.csr" 2>/dev/null
+openssl x509 -req -in "$ca_dir/other.csr" -CA "$ca_dir/service/ca.pem" -CAkey "$ca_dir/service/ca.key" \
+  -CAcreateserial -out "$ca_dir/other.pem" -days 1 -extfile <(echo 'extendedKeyUsage=clientAuth') 2>/dev/null
+export OTHER_TEST_CERT="$ca_dir/other.pem" OTHER_TEST_KEY="$ca_dir/other.key"
+export PHASE5_METRICS_FILE="$ca_dir/performance.jsonl"
+npm run test:e2e -- phase5 --no-file-parallelism --reporter=verbose
+cat "$PHASE5_METRICS_FILE"

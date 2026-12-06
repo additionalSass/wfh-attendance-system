@@ -13,7 +13,7 @@ Department codes, employee numbers, and email addresses compare case-insensitive
 
 ## Apply migrations
 
-From the repository root, follow the [local setup](../README.md#configure-environment-variables) to configure `.env`, start MySQL, and copy its CA certificate. A fresh Compose volume provisions both service databases and their accounts. With an existing volume, use its existing credentials and current CA certificate. Attendance defaults to `secrets/mysql-ca.pem`. Set `ATTENDANCE_DB_CA_FILE` to an absolute path for a separate trusted CA, as the disposable runner does.
+From the repository root, follow the [local setup](../README.md#configure-environment-variables) to configure `.env`, start MySQL, and copy its CA certificate. A fresh Compose volume provisions both service databases and their accounts. With an existing volume, use its existing credentials and current CA certificate. Attendance defaults to `secrets/mysql-ca.pem`. Set `ATTENDANCE_DB_CA_FILE` or `WORKFORCE_DB_CA_FILE` to an absolute path for a separate trusted CA, as the disposable runner does.
 
 ```bash
 npm run build -w apps/workforce-service
@@ -35,7 +35,7 @@ npm run migration:show -w apps/attendance-service
 npm exec -w apps/attendance-service -- typeorm schema:log -d dist/database/data-source.js
 ```
 
-TypeORM status may create its migration history table on a fresh database. For a strictly read-only inventory use MySQL’s `SHOW TABLES` first. Before applying, compare status with the tables present using the independent MySQL commands below. Investigate any unexpected domain tables or partial DDL before proceeding. After applying, expect `[X] AttendanceFoundation1796428802000` and eight domain tables alongside `migrations`. A second forward run has no pending migrations. The read-only `schema:log` should propose no changes. MySQL CHECK constraints are defined by the migration and exercised by the disposable suite. The TypeORM CLI runs compiled ESM and uses the same database and TLS options as the corresponding NestJS application. Run migrations explicitly before starting the services against a new database. Schema synchronization is disabled. [TypeORM migration commands](https://typeorm.io/docs/migrations/executing/)
+TypeORM status may create its migration history table on a fresh database. For a strictly read-only inventory use MySQL’s `SHOW TABLES` first. Before applying, compare status with the tables present using the independent MySQL commands below. Investigate any unexpected domain tables or partial DDL before proceeding. After applying, expect `[X] AttendanceFoundation1796428802000` and eight domain tables alongside `migrations`. A second forward run has no pending migrations. The read-only `schema:log` should propose no changes. MySQL CHECK constraints are defined by the migration and exercised by the disposable suite. The TypeORM CLI runs compiled ESM with migration credentials. Attendance uses a separate login for application traffic and the same local TLS policy. Run migrations explicitly before starting the services against a new database. Schema synchronization is disabled. [TypeORM migration commands](https://typeorm.io/docs/migrations/executing/)
 
 MySQL implicitly commits DDL. Run one migrator per database and inspect the schema and migration history if a run fails mid-migration. Reverting the password reset migration drops outstanding reset credentials. Reverting the initial Workforce migration drops its three domain tables and their data. [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
@@ -61,14 +61,13 @@ If this is a fresh, uninitialized Attendance database, start with `SHOW TABLES` 
 
 ### Attendance runtime grants
 
-The existing local Attendance account owns its schema and can run DDL. An operator can install the scoped role in the migrated Attendance database with the default Compose names. [Attendance writer grants](../infrastructure/mysql/attendance-writer.sql)
+After migrating the default Compose database, set a separate 48-hex-character `ATTENDANCE_RUNTIME_PASSWORD` in the root `.env`. Run from the repository root:
 
 ```bash
-docker compose cp infrastructure/mysql/attendance-writer.sql mysql:/tmp/attendance-writer.sql
-docker compose exec mysql mysql -u root -p attendance_db --execute="SOURCE /tmp/attendance-writer.sql"
+bash infrastructure/mysql/provision-attendance-runtime.sh
 ```
 
-Grant `attendance_writer` as the default role of a dedicated Attendance login without broader privileges. Use its credentials for the application and the schema-owner credentials for the migration CLI. The role permits inserts, assignment closure and evidence lifecycle changes. It prevents editing punches and final reviews, and leaves their official times to the database. The test runner provisions and exercises this role on its own database. The role script is an operator step and the default Compose account still has its existing owner grants.
+The operator script applies the Phase 4B grants, creates a TLS-required `attendance_runtime` login and assigns `attendance_writer` as its default role. An existing login retains its password. The application checks the active role, UTC database configuration and direct grants at startup. It uses the runtime password exclusively. Reserve `ATTENDANCE_DB_USER` and `ATTENDANCE_DB_PASSWORD` for the migration CLI. No grants or migrations were added for Phase 5. [Writer role SQL](../infrastructure/mysql/attendance-writer.sql)
 
 ### Disposable-only rollback verification
 

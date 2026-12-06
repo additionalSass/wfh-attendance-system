@@ -1,10 +1,19 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Inject,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { AppService } from './app.service.js';
+import { AttendanceClient } from './attendance-client.js';
 import { serviceUrl } from './service-url.js';
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
+  constructor(
+    private readonly appService: AppService,
+    @Inject(AttendanceClient) private readonly attendance: AttendanceClient,
+  ) {}
 
   @Get()
   getHello(): string {
@@ -14,19 +23,16 @@ export class AppController {
   @Get('health')
   async health() {
     const workforceUrl = serviceUrl('WORKFORCE');
-    const attendanceUrl = serviceUrl('ATTENDANCE');
 
     try {
       const [workforce, attendance] = await Promise.all([
         fetch(`${workforceUrl}/health`, {
           signal: AbortSignal.timeout(3000),
         }),
-        fetch(`${attendanceUrl}/health`, {
-          signal: AbortSignal.timeout(3000),
-        }),
+        this.attendance.call('/health'),
       ]);
 
-      if (!workforce.ok || !attendance.ok) {
+      if (!workforce.ok) {
         throw new Error('Dependent service unavailable');
       }
       return {
@@ -34,7 +40,7 @@ export class AppController {
         status: 'up',
         dependencies: {
           workforce: await workforce.json(),
-          attendance: await attendance.json(),
+          attendance,
         },
       };
     } catch {

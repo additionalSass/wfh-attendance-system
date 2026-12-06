@@ -39,7 +39,10 @@ export function createDatabaseOptions(
     logging: false,
     poolSize: 5,
     ssl: {
-      ca: readFileSync(databaseCaFile, 'utf8'),
+      ca: readFileSync(
+        config.get<string>('WORKFORCE_DB_CA_FILE') ?? databaseCaFile,
+        'utf8',
+      ),
       rejectUnauthorized: true,
       verifyIdentity: false,
     },

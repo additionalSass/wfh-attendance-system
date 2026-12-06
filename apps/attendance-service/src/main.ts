@@ -1,10 +1,20 @@
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
+import { serverTls } from './attendance/access.js';
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  await app.listen(
-    Number(process.env.ATTENDANCE_PORT ?? 3002),
-  process.env.HOST ?? '127.0.0.1',);
-}
-await bootstrap();
+const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+  httpsOptions: serverTls(new ConfigService()),
+  bodyParser: false,
+});
+app.useBodyParser('raw', {
+  type: 'application/octet-stream',
+  limit: '5mb',
+  inflate: false,
+});
+app.useBodyParser('json', { limit: '16kb', inflate: false });
+await app.listen(
+  Number(process.env.ATTENDANCE_PORT ?? 3002),
+  process.env.HOST ?? '127.0.0.1',
+);
