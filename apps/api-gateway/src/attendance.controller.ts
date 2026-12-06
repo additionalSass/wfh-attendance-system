@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { admitPhoto } from './upload-budget.js';
 import {
   Controller,
@@ -107,7 +108,12 @@ export class GatewayAttendance {
         throw bad(name);
       route = route.replace(':' + name, v);
     }
-    if (punchPaths.includes(route) && !admitPhoto(actor.id)) throw gatewayError(429, 'UPLOAD_RATE_LIMIT', 'Photo submission rate exceeded');
+    if (punchPaths.includes(route) && !admitPhoto(actor.id))
+      throw gatewayError(
+        429,
+        'UPLOAD_RATE_LIMIT',
+        'Photo submission rate exceeded',
+      );
     const hr = route.startsWith('hr/');
     if (hr && actor.role !== 'HR_ADMIN')
       throw gatewayError(
@@ -118,6 +124,18 @@ export class GatewayAttendance {
     const headers: Record<string, string> = {
       'x-attendance-actor': JSON.stringify(actor),
     };
+    if (punchPaths.includes(route)) {
+      // Express derives req.ip from the socket and explicitly trusted proxies only.
+      // Never forward browser-supplied x-attendance-client-ip.
+      const clientIp = req.ip?.replace(/^::ffff:/iu, '');
+      if (clientIp && isIP(clientIp))
+        headers['x-attendance-client-ip'] = clientIp;
+      const location = req.get('x-attendance-location');
+      if (location !== undefined) {
+        if (Buffer.byteLength(location) > 512) throw bad('location');
+        headers['x-attendance-location'] = location;
+      }
+    }
     const key = req.get('idempotency-key');
     if (key !== undefined) headers['idempotency-key'] = key;
     const query = new URLSearchParams();
@@ -192,7 +210,11 @@ export class GatewayAttendance {
   async read(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const result = await this.forward(req);
     if (Buffer.isBuffer(result)) {
-      res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline; filename="attendance-evidence.jpg"' });
+      res.set({
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline; filename="attendance-evidence.jpg"',
+      });
       return new StreamableFile(result, { type: 'image/jpeg' });
     }
     return result;

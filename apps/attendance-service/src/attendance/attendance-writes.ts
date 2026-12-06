@@ -1,3 +1,5 @@
+import { LocationService } from './location.js';
+import type { Located } from './location.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, QueryRunner } from 'typeorm';
@@ -100,6 +102,8 @@ export class AttendanceWrites {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     @Inject(EvidencePreparation) private readonly evidence: EvidencePreparation,
+    @Inject(LocationService)
+    private readonly locations: LocationService = new LocationService(),
   ) {}
   async punch(
     actor: Actor,
@@ -107,8 +111,10 @@ export class AttendanceWrites {
     key: unknown,
     query: unknown,
     bytes: unknown,
+    locationHeader?: unknown,
+    clientIp?: string,
   ) {
-    const input = punchInput(operation, query, bytes);
+    const input = punchInput(operation, query, bytes, locationHeader);
     const receipt = {
       actorId: actor.id,
       operation,
@@ -116,6 +122,7 @@ export class AttendanceWrites {
       hash: input.hash,
     };
     let prepared: PreparedPhoto | undefined;
+    let location: Located | undefined;
     let intendedWorkDate: string | undefined;
     return transaction(
       this.db,
@@ -141,8 +148,21 @@ export class AttendanceWrites {
 
         verifyPrepared(prepared!, input);
         const event = await tx.query(
-          'INSERT INTO attendance_events (session_id,event_type) VALUES (?,?)',
-          [session.id, operation],
+          `INSERT INTO attendance_events (session_id,event_type,location_status,location_source,latitude,longitude,accuracy_meters,
+            location_captured_at,location_address,geocode_status,geocode_provider) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          [
+            session.id,
+            operation,
+            location!.status,
+            location!.source,
+            location!.latitude,
+            location!.longitude,
+            location!.accuracyMeters,
+            location!.capturedAt?.replace('T', ' ').replace('Z', '') ?? null,
+            location!.address,
+            location!.geocodeStatus,
+            location!.provider,
+          ],
         );
         const id = Number(event.insertId);
         if (operation === 'CHECK_IN') {
@@ -217,6 +237,7 @@ export class AttendanceWrites {
             conflict('PUNCH_EXISTS', 'This punch is already recorded');
         }
         prepared ??= await this.evidence.prepare(input.bytes, input.source, tx);
+        location ??= await this.locations.locate(input.location, clientIp);
       },
       async () => {
         if (prepared) {

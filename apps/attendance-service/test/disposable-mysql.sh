@@ -37,6 +37,8 @@ done
 docker exec "$container_id" cat /var/lib/mysql/ca.pem > "$ca_dir/ca.pem"
 export ATTENDANCE_SCHEMA_TEST_SERVER ATTENDANCE_DB_CA_FILE="$ca_dir/ca.pem"
 export TZ=America/Los_Angeles
+# Never send synthetic employee locations to a configured real provider.
+export ATTENDANCE_GEOCODER_URL='' ATTENDANCE_IP_GEOCODER_URL=''
 npm run test:e2e -- attendance-schema --no-file-parallelism
 npm run build
 npm run migration:show
@@ -93,6 +95,8 @@ denied "INSERT INTO attendance_events (session_id,event_type,submitted_at) VALUE
 denied 'UPDATE attendance_sessions SET department_id=1'
 denied "UPDATE evidence_reviews SET decision='APPROVED'"
 denied 'UPDATE photo_evidence SET object_key=UUID_TO_BIN(UUID())'
+denied 'UPDATE attendance_events SET latitude=1'
+denied "UPDATE attendance_events SET location_address='replacement'"
 denied 'DELETE FROM attendance_events'
 denied 'DELETE FROM evidence_reviews'
 denied 'DELETE FROM evidence_audit'
@@ -108,7 +112,7 @@ export EVIDENCE_KEY_MANIFEST="$ca_dir/keys/keys.json" EVIDENCE_ACTIVE_KEY_ID=tes
 export EVIDENCE_STORAGE_DIR="$ca_dir/evidence" EVIDENCE_MODEL_FILE="$PWD/models/ultraface-rfb-320.onnx"
 npm run evidence:keygen -- "$ca_dir/keys" test-key
 npm run test:e2e -- test/app.e2e-spec.ts --no-file-parallelism
-if [[ ${1:-} != phase5 && ${1:-} != phase6 ]]; then exit 0; fi
+if [[ ${1:-} != phase5 && ${1:-} != phase6 && ${1:-} != phase7 ]]; then exit 0; fi
 
 export PHASE5_TEST_SERVER="$ATTENDANCE_SCHEMA_TEST_SERVER"
 export WORKFORCE_DB_NAME=workforce_5_test WORKFORCE_DB_USER=workforce_5_test
@@ -123,6 +127,13 @@ npm run build -w api-gateway
 npm run build -w workforce-service
 npm run migration:run -w workforce-service
 denied 'SELECT * FROM workforce_5_test.employees'
+# Frontend iteration may reuse already-passed backend regression coverage.
+# This remains a freshly-created, guarded disposable database, never retained data.
+if [[ ${PHASE7_BROWSER_ONLY:-} == 1 && ${1:-} == phase7 ]]; then
+  npm run build -w web
+  node ../web/e2e/run-disposable.mjs
+  exit 0
+fi
 node test/phase5-startup.mjs
 WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w workforce-service -- --no-file-parallelism
 # A CA-signed client with the right EKU and a different leaf exercises the gateway pin.
@@ -134,7 +145,7 @@ export OTHER_TEST_CERT="$ca_dir/other.pem" OTHER_TEST_KEY="$ca_dir/other.key"
 export PHASE5_METRICS_FILE="$ca_dir/performance.jsonl"
 npm run test:e2e -- phase5 --no-file-parallelism --reporter=verbose
 cat "$PHASE5_METRICS_FILE"
-if [[ ${1:-} == phase6 ]]; then
+if [[ ${1:-} == phase6 || ${1:-} == phase7 ]]; then
   admin_sql < ../../infrastructure/mysql/attendance-maintenance.sql
   ATTENDANCE_MAINTENANCE_PASSWORD=$(openssl rand -hex 24)
   export ATTENDANCE_MAINTENANCE_PASSWORD
@@ -145,4 +156,9 @@ SET DEFAULT ROLE 'attendance_retention' TO 'attendance_maintenance'@'%';
 SQL
   npm run evidence:maintain -- --batch=10
   npm run test:e2e -- phase6 --no-file-parallelism --reporter=verbose
+fi
+
+if [[ ${1:-} == phase7 ]]; then
+  npm run build -w web
+  node ../web/e2e/run-disposable.mjs
 fi

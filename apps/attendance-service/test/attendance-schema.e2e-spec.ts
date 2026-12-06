@@ -7,6 +7,7 @@ import { AttendanceSession } from '../src/database/entities/schedule.entity.js';
 
 const server = process.env.ATTENDANCE_SCHEMA_TEST_SERVER;
 const migration = 'AttendanceFoundation1796428802000';
+const locationMigration = 'AddAttendanceLocation1796428803000';
 // Synthetic metadata only. Instants with six fractional digits stay in SQL form.
 const policy = {
   id: 1,
@@ -77,7 +78,10 @@ describe.skipIf(!server)(
     function insert(table: string, row: object) {
       const fields = Object.entries(row);
       const assignments = fields.map(() => '?? = ?').join(', ');
-      return tx.query(`INSERT INTO ?? SET ${assignments}`, [table, ...fields.flat()]);
+      return tx.query(`INSERT INTO ?? SET ${assignments}`, [
+        table,
+        ...fields.flat(),
+      ]);
     }
 
     beforeAll(async () => {
@@ -101,8 +105,52 @@ describe.skipIf(!server)(
       expect(await db.query('SHOW TABLES')).toEqual([]);
       expect((await db.runMigrations()).map((m) => m.name)).toEqual([
         migration,
+        locationMigration,
       ]);
       expect(await db.runMigrations()).toEqual([]);
+      // Exercise an upgrade from the actual old schema with a retained event/receipt.
+      await db.undoLastMigration();
+      await db.query(
+        "INSERT INTO shift_policy_versions VALUES (901,'LEGACY',1,'08:00','17:00',0,5)",
+      );
+      await db.query(
+        "INSERT INTO shift_assignments VALUES (901,901,901,'Asia/Jakarta','2024-01-01',NULL)",
+      );
+      await db.query(
+        "INSERT INTO attendance_sessions VALUES (901,901,901,901,'2024-02-29',1,'Asia/Jakarta',5,'2024-02-29 01:00','2024-02-29 10:00')",
+      );
+      await db.query(
+        "INSERT INTO attendance_events (id,session_id,event_type,submitted_at) VALUES (901,901,'CHECK_IN','2024-02-29 01:01:02.123456')",
+      );
+      await db.query(
+        "INSERT INTO attendance_receipts VALUES (901,'CHECK_IN',_binary'legacy',?,901,'2024-03-01 01:01:02')",
+        [receipt.payload_fingerprint],
+      );
+      expect((await db.runMigrations()).map((m) => m.name)).toEqual([
+        locationMigration,
+      ]);
+      expect(
+        await db.query(
+          "SELECT location_status,geocode_status,DATE_FORMAT(submitted_at,'%f') micros FROM attendance_events WHERE id=901",
+        ),
+      ).toEqual([
+        {
+          location_status: 'NOT_PROVIDED',
+          geocode_status: 'NOT_REQUESTED',
+          micros: '123456',
+        },
+      ]);
+      expect(
+        (
+          await db.query(
+            'SELECT payload_fingerprint FROM attendance_receipts WHERE actor_employee_id=901',
+          )
+        )[0].payload_fingerprint,
+      ).toEqual(receipt.payload_fingerprint);
+      await db.undoLastMigration();
+      expect(
+        (await db.query('SELECT id FROM attendance_events WHERE id=901'))[0].id,
+      ).toBe(901);
       await db.undoLastMigration();
       expect(
         (await db.query('SHOW TABLES')).map((r: object) => Object.values(r)[0]),
@@ -110,6 +158,7 @@ describe.skipIf(!server)(
       expect(await db.query('SELECT name FROM migrations')).toEqual([]);
       expect((await db.runMigrations()).map((m) => m.name)).toEqual([
         migration,
+        locationMigration,
       ]);
     }, 60_000);
     afterAll(async () => {
@@ -137,7 +186,37 @@ describe.skipIf(!server)(
       );
       expect(await tx.query('SELECT name FROM migrations')).toEqual([
         { name: migration },
+        { name: locationMigration },
       ]);
+    });
+
+    it('accepts a captured location with a resolved address', async () => {
+      await tx.query(
+        "UPDATE attendance_events SET location_status='CAPTURED',location_source='BROWSER',latitude=-6.123456,longitude=106.123456,accuracy_meters=12.345,location_captured_at='2026-12-06 01:00:00.123',geocode_status='RESOLVED',location_address='Synthetic address',geocode_provider='test' WHERE id=1",
+      );
+      const row = await tx.manager.findOneByOrFail(AttendanceEvent, { id: 1 });
+      expect(row.latitude).toBe('-6.123456');
+      expect(row.locationCapturedAt?.toISOString()).toBe(
+        '2026-12-06T01:00:00.123Z',
+      );
+      expect(row.locationAddress).toBe('Synthetic address');
+    });
+    it.each([
+      "location_status='CAPTURED'",
+      'latitude=1',
+      "location_address='forged'",
+      "geocode_status='RESOLVED'",
+      "geocode_provider='unexpected'",
+      "location_status='CAPTURED',location_source='BROWSER',latitude=91,longitude=1,accuracy_meters=1,location_captured_at=NOW(),geocode_status='UNAVAILABLE'",
+      "location_status='CAPTURED',location_source='BROWSER',latitude=1,longitude=181,accuracy_meters=1,location_captured_at=NOW(),geocode_status='UNAVAILABLE'",
+      "location_status='CAPTURED',location_source='BROWSER',latitude=1,longitude=1,accuracy_meters=-1,location_captured_at=NOW(),geocode_status='UNAVAILABLE'",
+      "location_status='CAPTURED',location_source='BROWSER',latitude=1,longitude=1,accuracy_meters=1,location_captured_at=NOW(),geocode_status='RESOLVED',location_address=' ',geocode_provider='test'",
+    ])('rejects inconsistent location metadata: %s', async (change) => {
+      await expect(
+        tx.query('UPDATE attendance_events SET ' + change + ' WHERE id=1'),
+      ).rejects.toMatchObject({
+        driverError: { code: 'ER_CHECK_CONSTRAINT_VIOLATED' },
+      });
     });
 
     it('preserves the local start date, UTC instants, microseconds and Workforce IDs across a WIT overnight checkout', async () => {
@@ -157,7 +236,7 @@ describe.skipIf(!server)(
         '2024-02-29T21:00:00.000Z',
       );
       await tx.query(
-        `INSERT INTO attendance_events VALUES (2,1,'CHECK_OUT','2024-02-29 21:00:00.654321')`,
+        `INSERT INTO attendance_events (id,session_id,event_type,submitted_at) VALUES (2,1,'CHECK_OUT','2024-02-29 21:00:00.654321')`,
       );
       await expect(
         tx.query(

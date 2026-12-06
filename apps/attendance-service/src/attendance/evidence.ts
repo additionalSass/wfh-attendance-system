@@ -1,3 +1,4 @@
+import { locationInput } from './location.js';
 import type { Actor } from './input.js';
 import type { QueryRunner } from 'typeorm';
 import { createHash } from 'node:crypto';
@@ -79,6 +80,7 @@ export function punchInput(
   operation: 'CHECK_IN' | 'CHECK_OUT',
   value: unknown,
   bytes: unknown,
+  locationHeader?: unknown,
 ) {
   const q = fields(
     value,
@@ -95,8 +97,10 @@ export function punchInput(
   const sessionId =
     operation === 'CHECK_OUT' ? integer(q.sessionId, 'sessionId') : undefined;
   const digest = sha256(bytes);
+  const location = locationInput(locationHeader);
   return {
     source,
+    location,
     bytes,
     digest,
     workDate,
@@ -105,6 +109,8 @@ export function punchInput(
       workDate ?? sessionId ?? null,
       source,
       digest.toString('hex'),
+      // Preserve existing receipts when the old client omitted location.
+      ...(location.status === 'NOT_PROVIDED' ? [] : [JSON.stringify(location)]),
     ]),
   };
 }

@@ -6,6 +6,7 @@ import {
   PrimaryColumn,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { locationStatuses } from '../../attendance/location.js';
 import { AttendanceSession } from './schedule.entity.js';
 
 const restrict = { onDelete: 'RESTRICT', onUpdate: 'RESTRICT' } as const;
@@ -37,6 +38,88 @@ export class AttendanceEvent {
 
   @Column({ name: 'submitted_at', ...serverTime })
   submittedAt: Date;
+
+  @Column({
+    name: 'location_status',
+    type: 'enum',
+    enum: locationStatuses,
+    default: 'NOT_PROVIDED',
+    update: false,
+  })
+  locationStatus: (typeof locationStatuses)[number];
+
+  @Column({
+    name: 'location_source',
+    type: 'enum',
+    enum: ['BROWSER', 'IP', 'NONE'],
+    default: 'NONE',
+    update: false,
+  })
+  locationSource: 'BROWSER' | 'IP' | 'NONE';
+
+  @Column({
+    type: 'decimal',
+    precision: 9,
+    scale: 6,
+    nullable: true,
+    update: false,
+  })
+  latitude: string | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 6,
+    nullable: true,
+    update: false,
+  })
+  longitude: string | null;
+
+  @Column({
+    name: 'accuracy_meters',
+    type: 'decimal',
+    precision: 12,
+    scale: 3,
+    nullable: true,
+    update: false,
+  })
+  accuracyMeters: string | null;
+
+  @Column({
+    name: 'location_captured_at',
+    type: 'datetime',
+    precision: 3,
+    nullable: true,
+    update: false,
+  })
+  locationCapturedAt: Date | null;
+
+  @Column({
+    name: 'location_address',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+    update: false,
+  })
+  locationAddress: string | null;
+
+  @Column({
+    name: 'geocode_status',
+    type: 'enum',
+    enum: ['NOT_REQUESTED', 'RESOLVED', 'UNAVAILABLE'],
+    default: 'NOT_REQUESTED',
+    update: false,
+  })
+  geocodeStatus: 'NOT_REQUESTED' | 'RESOLVED' | 'UNAVAILABLE';
+
+  @Column({
+    name: 'geocode_provider',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    update: false,
+  })
+  geocodeProvider: string | null;
 }
 
 @Entity({ name: 'photo_evidence', engine: 'InnoDB' })

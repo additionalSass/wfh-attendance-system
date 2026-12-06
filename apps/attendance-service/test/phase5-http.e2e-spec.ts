@@ -139,9 +139,17 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
       api().get(path).set('Cookie', cookie);
     const post = (path: string, cookie: string) =>
       api().post(path).set('Cookie', cookie).set('Origin', origin);
+    const location = JSON.stringify({
+      status: 'CAPTURED',
+      latitude: -6.123456,
+      longitude: 106.123456,
+      accuracyMeters: 25,
+      capturedAt: '2026-12-06T01:02:03.123Z',
+    });
     const punch = (cookie = userCookie) =>
       post('/api/attendance/check-in?source=MANUAL', cookie)
         .set('Idempotency-Key', 'http-in')
+        .set('X-Attendance-Location', location)
         .type('application/octet-stream')
         .send(bytes);
     it('requires client TLS, the pinned leaf, and valid server hostname verification', async () => {
@@ -258,7 +266,42 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
         id: userId,
         employeeNumber: 'P5EMP',
       });
-      await get(root + '/sessions/' + sessionId, adminCookie).expect(200);
+      const logged = await get(
+        root + '/sessions/' + sessionId,
+        adminCookie,
+      ).expect(200);
+      expect(logged.body.events[0].location).toMatchObject({
+        status: 'CAPTURED',
+        latitude: -6.123456,
+        longitude: 106.123456,
+        accuracyMeters: 25,
+        geocodeStatus: 'UNAVAILABLE',
+        address: null,
+      });
+      expect(page.body.items[0].checkedInLocation).toEqual(
+        logged.body.events[0].location,
+      );
+      await post('/api/attendance/check-in?source=MANUAL', userCookie)
+        .set('Idempotency-Key', 'http-in')
+        .set(
+          'X-Attendance-Location',
+          JSON.stringify({ status: 'PERMISSION_DENIED' }),
+        )
+        .type('application/octet-stream')
+        .send(bytes)
+        .expect(409);
+      await post('/api/attendance/check-in?source=MANUAL', userCookie)
+        .set('Idempotency-Key', 'bad-location')
+        .set('X-Attendance-Location', '{')
+        .type('application/octet-stream')
+        .send(bytes)
+        .expect(400);
+      await post('/api/attendance/check-in?source=MANUAL', userCookie)
+        .set('Idempotency-Key', 'long-location')
+        .set('X-Attendance-Location', 'x'.repeat(513))
+        .type('application/octet-stream')
+        .send(bytes)
+        .expect(400);
       const reviewPath = root + '/evidence/' + eventId + '/review';
       const b = { decision: 'APPROVED', reason: 'Synthetic demonstration' };
       await post(reviewPath, userCookie)
@@ -277,10 +320,25 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
         userCookie,
       )
         .set('Idempotency-Key', 'http-out')
+        .set(
+          'X-Attendance-Location',
+          JSON.stringify({ status: 'PERMISSION_DENIED' }),
+        )
         .type('application/octet-stream')
         .send(bytes)
         .expect(200);
       expect(out.body.sessionId).toBe(sessionId);
+      const completed = await get(
+        '/api/attendance/sessions/' + sessionId,
+        userCookie,
+      ).expect(200);
+      expect(completed.body.checkedOutLocation).toMatchObject({
+        status: 'PERMISSION_DENIED',
+        source: 'IP',
+        latitude: null,
+        address: null,
+        geocodeStatus: 'UNAVAILABLE',
+      });
       expect(preparation.calls).toBe(2);
     });
     it('denies expired, revoked and inactive actors, applies role changes, and fails closed on Workforce failure', async () => {

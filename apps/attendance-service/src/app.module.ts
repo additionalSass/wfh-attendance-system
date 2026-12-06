@@ -5,11 +5,10 @@ import { GatewayPeer, HrGuard, IdentityGuard } from './attendance/access.js';
 import { AttendanceErrors } from './attendance/errors.js';
 import { EmployeeAttendance, HrAttendance } from './attendance/controllers.js';
 import { AttendanceReads } from './attendance/attendance-reads.js';
+import { LocationService } from './attendance/location.js';
 import { AttendanceWrites } from './attendance/attendance-writes.js';
 import { Scheduling } from './attendance/schedule.js';
-import {
-  EvidencePreparation,
-} from './attendance/evidence.js';
+import { EvidencePreparation } from './attendance/evidence.js';
 import { PhotoEvidenceService } from './evidence/service.js';
 import { RuntimeGrants } from './database/runtime-grants.js';
 import { Module } from '@nestjs/common';
@@ -41,6 +40,7 @@ import {
     RuntimeGrants,
     AttendanceReads,
     AttendanceWrites,
+    LocationService,
     Scheduling,
     IdentityGuard,
     HrGuard,

@@ -70,3 +70,7 @@ Desktop.ini
 tmp/
 temp/
 *.tmp
+
+# Browser test artifacts may contain employee data; never commit them.
+apps/web/test-results/
+apps/web/playwright-report/

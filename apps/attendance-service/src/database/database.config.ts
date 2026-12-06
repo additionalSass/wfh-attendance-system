@@ -16,6 +16,8 @@ import {
 } from './entities/evidence.entity.js';
 import { AttendanceFoundation1796428802000 } from './migrations/1796428802000-attendance-foundation.js';
 
+import { AddAttendanceLocation1796428803000 } from './migrations/1796428803000-add-attendance-location.js';
+
 export const databaseEnvFile = fileURLToPath(
   new URL('../../../../.env', import.meta.url),
 );
@@ -51,7 +53,10 @@ export function createDatabaseOptions(
       AttendanceReceipt,
       EvidenceAudit,
     ],
-    migrations: [AttendanceFoundation1796428802000],
+    migrations: [
+      AttendanceFoundation1796428802000,
+      AddAttendanceLocation1796428803000,
+    ],
     migrationsTransactionMode: 'none',
     migrationsRun: false,
     synchronize: false,

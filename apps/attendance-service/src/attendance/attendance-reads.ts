@@ -1,3 +1,4 @@
+import { locationColumns } from './location.js';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
@@ -24,12 +25,15 @@ const summary = `SELECT s.id,s.employee_id employeeId,s.work_date workDate,s.dep
   s.assignment_id assignmentId,s.policy_version_id policyVersionId,s.work_timezone workTimezone,s.grace_minutes graceMinutes,
   ${utc('s.planned_start_utc')} plannedStartUtc,${utc('s.planned_end_utc')} plannedEndUtc,
   ${utc('ci.submitted_at')} checkedInAt,${utc('co.submitted_at')} checkedOutAt,
+  CASE WHEN ci.id IS NULL THEN NULL ELSE ${locationColumns('ci')} END checkedInLocation,
+  CASE WHEN co.id IS NULL THEN NULL ELSE ${locationColumns('co')} END checkedOutLocation,
   ${timingColumns}
   FROM attendance_sessions s
   LEFT JOIN attendance_events ci ON ci.session_id=s.id AND ci.event_type='CHECK_IN'
   LEFT JOIN attendance_events co ON co.session_id=s.id AND co.event_type='CHECK_OUT'`;
 const photoSelect = `SELECT p.event_id id, e.session_id sessionId,s.employee_id employeeId,
   e.event_type eventType,${utc('e.submitted_at')} submittedAt,
+  ${locationColumns('e')} location,
   p.source,p.validation_state validationState,p.storage_state storageState,${utc('p.expires_at')} expiresAt,
   p.media_type mediaType,p.byte_size byteSize,p.width_px width,p.height_px height,
   CASE WHEN p.source='MANUAL' THEN COALESCE(r.decision,'PENDING') ELSE NULL END reviewStatus,
@@ -146,6 +150,8 @@ export class AttendanceReads {
             checkedOutAt: null,
             punctuality: null,
             elapsedMicroseconds: null,
+            checkedInLocation: null,
+            checkedOutLocation: null,
           },
         );
       }

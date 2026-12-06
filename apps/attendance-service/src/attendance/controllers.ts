@@ -47,8 +47,10 @@ export class EmployeeAttendance {
     @Headers('idempotency-key') key: string,
     @Query() q: unknown,
     @Body() b: unknown,
+    @Headers('x-attendance-location') location: unknown,
+    @Headers('x-attendance-client-ip') clientIp: string,
   ) {
-    return this.write.punch(actor, 'CHECK_IN', key, q, b);
+    return this.write.punch(actor, 'CHECK_IN', key, q, b, location, clientIp);
   }
   @Post('check-out')
   @HttpCode(200)
@@ -57,8 +59,10 @@ export class EmployeeAttendance {
     @Headers('idempotency-key') key: string,
     @Query() q: unknown,
     @Body() b: unknown,
+    @Headers('x-attendance-location') location: unknown,
+    @Headers('x-attendance-client-ip') clientIp: string,
   ) {
-    return this.write.punch(actor, 'CHECK_OUT', key, q, b);
+    return this.write.punch(actor, 'CHECK_OUT', key, q, b, location, clientIp);
   }
 }
 @Controller('internal/hr/attendance')
