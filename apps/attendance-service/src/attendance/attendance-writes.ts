@@ -116,71 +116,115 @@ export class AttendanceWrites {
       hash: input.hash,
     };
     let prepared: PreparedPhoto | undefined;
-    return transaction(this.db, actor.id, async (tx) => {
-      const previous = await replay(tx, receipt);
-      if (previous) return previous;
-      const session =
-        operation === 'CHECK_IN'
-          ? await checkInSession(tx, actor, input.workDate)
-          : await checkoutSession(tx, actor, input.sessionId!);
-      if (
-        (
-          await tx.query(
-            'SELECT id FROM attendance_events WHERE session_id=? AND event_type=?',
-            [session.id, operation],
-          )
-        ).length
-      )
-        conflict('PUNCH_EXISTS', 'This punch is already recorded');
-      prepared ??= await this.evidence.prepare(input.bytes, input.source);
-      verifyPrepared(prepared, input);
-      const event = await tx.query(
-        'INSERT INTO attendance_events (session_id,event_type) VALUES (?,?)',
-        [session.id, operation],
-      );
-      const id = Number(event.insertId);
-      if (operation === 'CHECK_IN') {
-        const [row] = await tx.query(
-          `SELECT ${utc('submitted_at')} instant FROM attendance_events WHERE id=?`,
-          [id],
-        );
-        const official = resolvePunch(
-          await currentOccurrences(tx, actor.id, row.instant),
-          row.instant,
-          input.workDate,
-        );
-        if (official.workDate !== session.workDate)
+    let intendedWorkDate: string | undefined;
+    return transaction(
+      this.db,
+      actor.id,
+      async (tx) => {
+        const previous = await replay(tx, receipt);
+        if (previous) return previous;
+        const session =
+          operation === 'CHECK_IN'
+            ? await checkInSession(tx, actor, input.workDate)
+            : await checkoutSession(tx, actor, input.sessionId!);
+        if (operation === 'CHECK_IN' && session.workDate !== intendedWorkDate)
           conflict('SHIFT_CHANGED', 'Shift changed during submission');
-      } else {
-        const [ordered] = await tx.query(
-          `SELECT co.submitted_at>=ci.submitted_at ok FROM attendance_events co
-          JOIN attendance_events ci ON ci.session_id=co.session_id AND ci.event_type='CHECK_IN' WHERE co.id=?`,
-          [id],
+        if (
+          (
+            await tx.query(
+              'SELECT id FROM attendance_events WHERE session_id=? AND event_type=?',
+              [session.id, operation],
+            )
+          ).length
+        )
+          conflict('PUNCH_EXISTS', 'This punch is already recorded');
+
+        verifyPrepared(prepared!, input);
+        const event = await tx.query(
+          'INSERT INTO attendance_events (session_id,event_type) VALUES (?,?)',
+          [session.id, operation],
         );
-        if (!Number(ordered.ok))
-          conflict('CLOCK_ORDER', 'Checkout precedes check-in');
-      }
-      const p = prepared;
-      await tx.query(
-        `INSERT INTO photo_evidence (event_id,object_key,source,media_type,byte_size,width_px,height_px,
+        const id = Number(event.insertId);
+        if (operation === 'CHECK_IN') {
+          const [row] = await tx.query(
+            `SELECT ${utc('submitted_at')} instant FROM attendance_events WHERE id=?`,
+            [id],
+          );
+          const official = resolvePunch(
+            await currentOccurrences(tx, actor.id, row.instant),
+            row.instant,
+            input.workDate,
+          );
+          if (official.workDate !== session.workDate)
+            conflict('SHIFT_CHANGED', 'Shift changed during submission');
+        } else {
+          const [ordered] = await tx.query(
+            `SELECT co.submitted_at>=ci.submitted_at ok FROM attendance_events co
+          JOIN attendance_events ci ON ci.session_id=co.session_id AND ci.event_type='CHECK_IN' WHERE co.id=?`,
+            [id],
+          );
+          if (!Number(ordered.ok))
+            conflict('CLOCK_ORDER', 'Checkout precedes check-in');
+        }
+        const p = prepared!;
+        await tx.query(
+          `INSERT INTO photo_evidence (event_id,object_key,source,media_type,byte_size,width_px,height_px,
         validation_state,storage_state,envelope_version,key_id,expires_at)
         SELECT id,?,?,?,?,?,?,?,?,?,?,submitted_at+INTERVAL 30 DAY FROM attendance_events WHERE id=?`,
-        [
-          p.objectKey,
-          p.source,
-          p.mediaType,
-          p.byteSize,
-          p.width,
-          p.height,
-          p.validationState,
-          p.storageState,
-          p.envelopeVersion,
-          p.keyId,
-          id,
-        ],
-      );
-      return record(tx, receipt, id);
-    });
+          [
+            p.objectKey,
+            p.source,
+            p.mediaType,
+            p.byteSize,
+            p.width,
+            p.height,
+            p.validationState,
+            p.storageState,
+            p.envelopeVersion,
+            p.keyId,
+            id,
+          ],
+        );
+        return record(tx, receipt, id);
+      },
+      async (tx) => {
+        if (await replay(tx, receipt)) return;
+        // Employee serialization stays held; no InnoDB transaction/row lock spans inference.
+        if (operation === 'CHECK_IN') {
+          const now = await dbNow(tx);
+          const occurrence = resolvePunch(
+            await currentOccurrences(tx, actor.id, now),
+            now,
+            input.workDate,
+          );
+          intendedWorkDate = occurrence.workDate;
+          const existing = await tx.query(
+            "SELECT e.id FROM attendance_sessions s JOIN attendance_events e ON e.session_id=s.id AND e.event_type='CHECK_IN' WHERE s.employee_id=? AND s.work_date=?",
+            [actor.id, occurrence.workDate],
+          );
+          if (existing.length)
+            conflict('PUNCH_EXISTS', 'This punch is already recorded');
+        } else {
+          await checkoutSession(tx, actor, input.sessionId!);
+          if (
+            (
+              await tx.query(
+                "SELECT id FROM attendance_events WHERE session_id=? AND event_type='CHECK_OUT'",
+                [input.sessionId],
+              )
+            ).length
+          )
+            conflict('PUNCH_EXISTS', 'This punch is already recorded');
+        }
+        prepared ??= await this.evidence.prepare(input.bytes, input.source, tx);
+      },
+      async () => {
+        if (prepared) {
+          await this.evidence.settle(prepared);
+          prepared = undefined;
+        }
+      },
+    );
   }
   async review(actor: Actor, id: number, key: unknown, body: unknown) {
     requireHr(actor);
@@ -206,7 +250,7 @@ export class AttendanceWrites {
       const previous = await replay(tx, receipt);
       if (previous) return previous;
       const [photo] = await tx.query(
-        `SELECT source,validation_state,storage_state,expires_at FROM photo_evidence WHERE event_id=? FOR UPDATE`,
+        `SELECT * FROM photo_evidence WHERE event_id=? FOR UPDATE`,
         [id],
       );
       if (!photo) missing();
@@ -228,6 +272,7 @@ export class AttendanceWrites {
         [id],
       );
       reviewEligible({ ...photo, ...time });
+      await this.evidence.assertAvailable(photo);
       await tx.query(
         `INSERT INTO evidence_reviews (event_id,reviewer_employee_id,decision,reason) VALUES (?,?,?,?)`,
         [id, actor.id, decision, reason],

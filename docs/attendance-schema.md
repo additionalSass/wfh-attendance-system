@@ -53,11 +53,11 @@ The Attendance process connects as `attendance_runtime` with the scoped `attenda
 
 Phase 5 implements employee-scoped serialization for assignments and punches, atomic event/photo/receipt writes, row-locked manual review and immutable-result replay. The gateway resolves current Workforce identity and sends its verified projection over mTLS. [API, sequences and transaction rules](attendance-api.md)
 
-## Evidence contract for Phase 6
+## Evidence contract implemented in Phase 6
 
 Camera or manual describes acquisition. Technical validation starts PENDING. Inspect actual image bytes, decoded type, dimensions and sizes, and enforce face presence for submitted images, including non-live captures. Face presence establishes neither identity nor liveness, location or continuous work. The bounded media types are JPEG and PNG. Manual uploads also require HR review. Camera evidence receives no automatic HR approval.
 
-STAGED reserves a private object key. STORED requires PASSED validation, a positive envelope version and a nonblank key identifier. These fields describe an envelope carried with the private object. Phase 6 must implement and verify the ML-KEM-768 and authenticated-encryption envelope, protect key material, verify retrieval and enforce expiry. Keys, tokens, URLs and image bodies have no columns here. The migration seeds no photos or crypto descriptors.
+STAGED reserves a private object key. STORED requires PASSED validation, a positive envelope version and a nonblank key identifier. These fields describe an envelope carried with the private object. Phase 6 implements the native ML-KEM-768 and authenticated-encryption envelope, private key files, audited retrieval and expiry. Decoded input metadata stays in these columns; sanitized-output metadata is authenticated in the envelope. No forward migration was needed. [Implementation](phase6-evidence.md). Keys, tokens, URLs and image bodies have no columns here. The migration seeds no photos or crypto descriptors.
 
 MySQL and private object storage have separate commit boundaries. Stage privately, verify the object, finalize its metadata and reconcile abandoned objects, failed commits and interrupted purges. Recheck expiry on access even if a deletion job is late.
 

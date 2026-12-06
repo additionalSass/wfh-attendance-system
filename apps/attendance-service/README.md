@@ -1,3 +1,5 @@
+> Phase 6 evidence setup is required before startup. Read [the verification guide](../../docs/phase6-verification.md), [evidence security/lifecycle](../../docs/phase6-evidence.md) and [Phase 7 photo contract](../../docs/phase7-photo-contract.md).
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>

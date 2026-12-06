@@ -1,10 +1,10 @@
 # Attendance API
 
-Employees use their existing Workforce session to see their assigned shifts, submit punches and read their own history. HR administrators can publish schedules, monitor recorded attendance and issue a final manual-evidence decision. The normal service returns `503 EVIDENCE_UNAVAILABLE` for an eligible new punch until Phase 6 implements photo preparation. Scheduling, reads, reviews of eligible retained metadata and verified receipt replay are implemented. The isolated demonstration exercises the full transaction with synthetic evidence. [Setup and verification](phase5-verification.md)
+Employees use their existing Workforce session to see their assigned shifts, submit punches and read their own history. HR administrators can publish schedules, monitor recorded attendance and issue a final manual-evidence decision. The normal service validates real JPEG/PNG photographs, requires local face presence, encrypts and privately stores sanitized evidence, then commits attendance. [Setup and verification](phase6-verification.md) · [Photo/frontend contract](phase7-photo-contract.md) · [Cryptography and lifecycle](phase6-evidence.md)
 
 ## Browser contract
 
-All paths below start at the gateway. Use its session cookie on every request. Writes require the exact configured `Origin`. Use `application/json` for administration and reviews. For punches send `application/octet-stream` with 1 byte through 5 MiB of actual photo content. The transport limit is a Phase 5 assumption. Phase 6 will decode JPEG/PNG and apply image-specific limits. The JSON limit remains 16 KiB. Protected responses use `Cache-Control: no-store`.
+All paths below start at the gateway. Use its session cookie on every request. Writes require the exact configured `Origin`. Use `application/json` for administration and reviews. For punches send `application/octet-stream` with 1 byte through 5 MiB of actual photo content. The transport limit remains 5 MiB; Phase 6 enforces actual image decoding, dimension/pixel/output limits and local face presence. The JSON limit remains 16 KiB. Protected responses use `Cache-Control: no-store`.
 
 Punches and reviews require `Idempotency-Key`, a case-sensitive HTTP token of 1–128 visible ASCII bytes without spaces. Generate a fresh random key per intended operation and keep the same key and input until its outcome is known. Send no identity headers. Calendar dates use `YYYY-MM-DD`. UTC instants include six fractional digits and a trailing `Z`. IDs are positive unsigned 32-bit integers.
 
@@ -22,6 +22,8 @@ Punches and reviews require `Idempotency-Key`, a case-sensitive HTTP token of 1�
 | `GET /sessions/:id` | Session detail across employees. |
 | `GET /evidence/pending` | Paginated actionable manual evidence with its employee summary, validated, stored, unexpired and awaiting a decision. |
 | `GET /evidence/:eventId` | Metadata and review status. The evidence ID is its attendance event ID. |
+| `GET /evidence/:eventId/photo` | HR-only sanitized JPEG after authenticated decryption and committed access audit; private/no-store and nosniff headers. |
+| `GET /evidence/:eventId/audit` | First 100 immutable audit entries in ID order. |
 | `GET /evidence/:eventId/reviews` | `{items}` containing zero or one immutable decision. |
 | `POST /evidence/:eventId/review` | `{"decision":"APPROVED","reason":"Desk and employee visible"}`. `REJECTED` is also supported. Both decisions require a trimmed, nonblank reason of up to 500 Unicode code points. Returns 200 with `eventId`, `reviewerEmployeeId`, `decision`, `reason` and DB-assigned `decidedAt`. |
 | `GET /policies`, `POST /policies` | List a page or publish an immutable policy identified by `code` and `version`. The POST fields appear below. Returns 201 with `{id}`. |
@@ -74,6 +76,7 @@ Failures include an HTTP status, a stable `code` and a human-readable `message`.
 | 401 / 403 | Missing or invalid session (`SESSION_REQUIRED`), insufficient role (`HR_REQUIRED`) or refused origin. |
 | 404 | Missing resource or another employee's session (`NOT_FOUND`). |
 | 409 | `NO_OPEN_SHIFT`, `AMBIGUOUS_SHIFT`, `PUNCH_EXISTS`, `CHECK_IN_REQUIRED`, `CLOCK_ORDER`, `KEY_CONFLICT`, `RECEIPT_EXPIRED`, `ASSIGNMENT_OVERLAP`, `REVIEW_FINAL` or `EVIDENCE_INELIGIBLE`. |
+| 410 / 429 | Ended photo retention (`EVIDENCE_EXPIRED`) or bounded upload admission/rate limits. |
 | 503 | Unavailable verified identity or service channel, exhausted transient lock retries, unverifiable receipt or unavailable photo preparation. |
 
 ## Identity, schedule and punch time
@@ -93,17 +96,16 @@ sequenceDiagram
     G->>W: GET /internal/auth/me with service key and session
     W-->>G: Current active employee and role
     G->>A: mTLS plus verified actor, photo, target and key
-    A->>D: Employee lock, transaction and receipt lookup
+    A->>D: Employee named lock and autocommit receipt/eligibility lookup
     alt Matching retained receipt
         D-->>A: Original event ID and official instant
     else New eligible check-in
-        A->>D: Resolve assignment and create or lock session
-        alt Prepared private evidence available
-            A->>D: Insert event, recheck its instant, insert metadata and receipt, commit
-        else Normal Phase 5 provider
-            A->>D: Roll back
-            A-->>G: 503 EVIDENCE_UNAVAILABLE
-        end
+        A->>A: Decode, orient, sanitize and detect face in bounded worker
+        A->>D: Acquire object lease
+        A->>A: Encrypt and durably publish private envelope
+        A->>D: Begin transaction, re-resolve occurrence and create session
+        A->>D: Insert event, recheck official instant, insert photo and receipt, commit
+        A->>D: Verify object association, settle and release leases
     end
 ```
 
@@ -131,7 +133,7 @@ Lateness is `check-in > planned start + saved grace`. At the grace boundary, the
 
 ## Concurrency and retry
 
-Scheduling changes and punches acquire one employee-scoped MySQL named lock on a pinned query runner before starting a READ COMMITTED transaction. Session reads also take a shared row lock. The exclusive employee lock serializes all conflicting runtime session writers, including the first session and first effective assignment when no row exists yet. The service holds that lock through commit or rollback and releases it before returning the connection. Review transactions lock the photo row for update and recheck the receipt after waiting. Relevant unique constraints cover the employee/work date, session/type, photo, decision and receipt. Lock waits are bounded at two seconds, with at most three transaction attempts for contention, deadlock or a receipt insertion race. [MySQL named locks](https://dev.mysql.com/doc/refman/8.4/en/locking-functions.html) and [InnoDB locking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html)
+Scheduling changes and punches acquire one employee-scoped MySQL named lock on a pinned query runner before preparation and a READ COMMITTED transaction. Expensive preparation runs outside the SQL transaction while the employee named lock remains held; the transaction repeats eligibility and replay checks. Session reads also take a shared row lock. The exclusive employee lock serializes all conflicting runtime session writers, including the first session and first effective assignment when no row exists yet. The service holds that lock through commit or rollback and releases it before returning the connection. Review transactions lock the photo row for update and recheck the receipt after waiting. Relevant unique constraints cover the employee/work date, session/type, photo, decision and receipt. Lock waits are bounded at two seconds, with at most three transaction attempts for contention, deadlock or a receipt insertion race. [MySQL named locks](https://dev.mysql.com/doc/refman/8.4/en/locking-functions.html) and [InnoDB locking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html)
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +153,7 @@ sequenceDiagram
 
 The receipt PK scopes a key to actor and operation. Attendance hashes a versioned, ordered JSON array with SHA-256. Punch inputs are the requested date/session (or null), source and server digest of the exact bytes. Review inputs are event ID, decision and trimmed reason. Replays authenticate with Workforce and use immutable event or review fields. They bypass staging, mutable eligibility checks and duplicate audit writes.
 
-The retry window is 24 hours from the MySQL instant at first receipt insertion. Replaying never extends it. An expired retained key returns 409. After cleanup, its previous use may be unknowable. Use new keys for new operations and inspect history after an uncertain result outside the window. Phase 6 should delete expired receipts in bounded, indexed `expires_at` batches with a separate retention login. Receipt expiry runs independently of attendance retention.
+The retry window is 24 hours from the MySQL instant at first receipt insertion. Replaying never extends it. An expired retained key returns 409. After cleanup, its previous use may be unknowable. Use new keys for new operations and inspect history after an uncertain result outside the window. The separate Phase 6 maintenance operation deletes expired receipts in bounded, indexed `expires_at` batches with a separate retention login. Receipt expiry runs independently of attendance retention.
 
 ## Manual review and Phase 6 evidence
 
@@ -165,6 +167,7 @@ sequenceDiagram
     G->>A: Verified current HR identity over mTLS
     A->>D: Check receipt, lock photo, recheck receipt
     A->>D: Verify MANUAL, PASSED, STORED, unexpired and no decision
+    A->>A: Authenticate the actual stored object without releasing content
     A->>D: Insert decision at DB time, REVIEW_DECIDED audit and receipt
     A->>D: Commit all three
     A-->>H: Immutable decision and decision instant
@@ -172,9 +175,6 @@ sequenceDiagram
 
 Manual evidence is pending until a final decision exists. Camera evidence has null manual-review status. Review eligibility also depends on technical validation, availability and expiry. Rejecting evidence leaves the original event, employee, timestamp, photo and schedule intact. Metadata reads return no object identifier and produce no `PHOTO_ACCESSED` audit.
 
-The production DI binding uses `UnavailableEvidence`. Phase 6 must implement `EvidencePreparation.prepare(bytes, source)` with actual decoding, face-presence checks, private storage and an authentic ML-KEM-768 and authenticated-encryption envelope. It returns the digest of the submitted bytes, source, decoded media type and dimensions, byte length, unique private 16-byte object ID, PASSED/STORED state and real envelope version/key reference. Attendance verifies the returned shape and byte digest before writing. The digest contributes to the receipt fingerprint. The object holds the envelope. The SQL event insert supplies the retention anchor. [Evidence preparation contract](../apps/attendance-service/src/attendance/evidence.ts)
+The production DI binding uses `PhotoEvidenceService` behind `EvidencePreparation`. It returns the original upload digest/source/decoded metadata and a durably stored unique private 16-byte object key with PASSED/STORED state and the actual version/key reference. Sanitized JPEG metadata belongs in the authenticated envelope, independently of decoded input fields. Attendance verifies the returned shape/digest and sets expiry from its MySQL event timestamp. [Preparation interface](../apps/attendance-service/src/attendance/evidence.ts).
 
-Stage each attempt under its own private object ID. Verify durable ciphertext before returning prepared metadata. Bound the provider's work, since preparation currently runs under the employee lock. The transaction inserts metadata and sets expiry to the original event instant plus 30 UTC days. A DB rollback leaves external objects under storage control. A retry after a lost commit acknowledgement first resolves the receipt. A reconciler must wait for in-flight attempts to finish, check committed references and ownership, and delete only abandoned objects. Never delete a concurrent winner's referenced object. An idempotent provider may reuse its own verified preparation across a known SQL rollback.
-
-For protected content retrieval in Phase 6, verify the current actor and HR permission or employee ownership, lock/check metadata, enforce technical/storage eligibility and the original expiry, authenticate the envelope, then durably audit authorized content access before releasing bytes. Define failure handling for interrupted delivery. Actual retrieval, decryption and purge workers belong to Phase 6. Photo expiry never extends on review. Metadata retention is 12 **calendar months** from the saved local work date, with the eligibility boundary at local midnight in the saved zone. Capacity estimates of 5,000 employees and up to 10,000 photos per fully attended date, along with retention windows, remain engineering assumptions. [Schema and retention anchors](attendance-schema.md)
-
+Every attempt has its own random object ID and MySQL object lease. Atomic private publication precedes the attendance transaction. Settlement checks committed metadata, preserving an uncertain successful commit and deleting only verified unreferenced attempts. Lease-safe, age-bounded reconciliation handles abandoned ciphertext and interrupted staging. Review and HR content retrieval share the photo row lock with purge; content is released only after complete GCM authentication and access-audit commit. Expired receipts retire independently; photo bytes expire after 30 UTC days, and metadata becomes eligible at saved local midnight after 12 calendar months, while retained byte/receipt dependencies defer actual deletion. [Full encryption, recovery, retention, key and deployment contract](phase6-evidence.md).

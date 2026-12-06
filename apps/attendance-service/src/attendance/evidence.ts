@@ -1,3 +1,5 @@
+import type { Actor } from './input.js';
+import type { QueryRunner } from 'typeorm';
 import { createHash } from 'node:crypto';
 import {
   AttendanceError,
@@ -9,6 +11,16 @@ import {
 } from './input.js';
 
 export type Source = 'CAMERA' | 'MANUAL';
+export interface StoredPhotoRecord {
+  object_key: Buffer;
+  source: Source;
+  media_type: string;
+  byte_size: number;
+  width_px: number;
+  height_px: number;
+  key_id: string;
+  envelope_version: number;
+}
 export type Operation = 'CHECK_IN' | 'CHECK_OUT' | 'REVIEW';
 export interface PreparedPhoto {
   source: Source;
@@ -25,7 +37,20 @@ export interface PreparedPhoto {
 }
 // Only a server implementation can construct this result. The DB assigns expiry after the punch.
 export abstract class EvidencePreparation {
-  abstract prepare(bytes: Buffer, source: Source): Promise<PreparedPhoto>;
+  abstract prepare(
+    bytes: Buffer,
+    source: Source,
+    coordination?: QueryRunner,
+  ): Promise<PreparedPhoto>;
+  async settle(_photo: PreparedPhoto): Promise<void> {}
+  async assertAvailable(_photo: StoredPhotoRecord): Promise<void> {}
+  async retrieve(_actor: Actor, _id: number): Promise<Buffer> {
+    throw new AttendanceError(
+      503,
+      'EVIDENCE_UNAVAILABLE',
+      'Photo retrieval unavailable',
+    );
+  }
 }
 export class UnavailableEvidence extends EvidencePreparation {
   async prepare(): Promise<never> {

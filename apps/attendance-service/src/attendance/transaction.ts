@@ -13,6 +13,8 @@ export async function transaction<T>(
   db: DataSource,
   employeeId: number | undefined,
   work: (tx: QueryRunner) => Promise<T>,
+  prepare?: (tx: QueryRunner) => Promise<void>,
+  settle?: () => Promise<void>,
 ): Promise<T> {
   const name =
     employeeId === undefined ? undefined : `attendance:employee:${employeeId}`;
@@ -30,6 +32,7 @@ export async function transaction<T>(
         if (Number(r.acquired) !== 1) throw new Busy();
         locked = true;
       }
+      await prepare?.(tx);
       await tx.startTransaction('READ COMMITTED');
       const result = await work(tx);
       await tx.commitTransaction();
@@ -62,6 +65,7 @@ export async function transaction<T>(
         );
     } finally {
       try {
+        await settle?.();
         if (locked) await tx.query('SELECT RELEASE_LOCK(?)', [name]);
       } catch {
         // Disconnecting also releases named locks. Preserve the known transaction outcome.

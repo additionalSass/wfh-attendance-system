@@ -1,5 +1,8 @@
+import { admitPhoto } from './upload-budget.js';
 import {
   Controller,
+  Res,
+  StreamableFile,
   Get,
   Post,
   Req,
@@ -9,7 +12,7 @@ import {
   HttpCode,
   HttpException,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { BrowserRequestGuard, browserToken } from './browser-session.js';
 import { WorkforceClient } from './workforce-client.js';
 import {
@@ -30,6 +33,8 @@ const getPaths = [
   list + '/evidence/pending',
   photo,
   photo + '/reviews',
+  photo + '/photo',
+  photo + '/audit',
   assignment,
   list + '/policies',
 ];
@@ -102,6 +107,7 @@ export class GatewayAttendance {
         throw bad(name);
       route = route.replace(':' + name, v);
     }
+    if (punchPaths.includes(route) && !admitPhoto(actor.id)) throw gatewayError(429, 'UPLOAD_RATE_LIMIT', 'Photo submission rate exceeded');
     const hr = route.startsWith('hr/');
     if (hr && actor.role !== 'HR_ADMIN')
       throw gatewayError(
@@ -160,6 +166,7 @@ export class GatewayAttendance {
       req.method === 'HEAD' ? 'GET' : req.method,
       headers,
       body,
+      route.endsWith('/photo'),
     );
     if (route === list || route === list + '/evidence/pending') {
       const data = result as { items: { employeeId: number }[] };
@@ -182,8 +189,13 @@ export class GatewayAttendance {
     return result;
   }
   @Get(getPaths)
-  read(@Req() req: Request) {
-    return this.forward(req);
+  async read(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const result = await this.forward(req);
+    if (Buffer.isBuffer(result)) {
+      res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline; filename="attendance-evidence.jpg"' });
+      return new StreamableFile(result, { type: 'image/jpeg' });
+    }
+    return result;
   }
   @Post([...punchPaths, photo + '/review', assignment + '/:id/close'])
   @HttpCode(200)

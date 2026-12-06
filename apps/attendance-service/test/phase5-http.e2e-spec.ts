@@ -224,8 +224,8 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
           workTimezone: 'Asia/Jayapura',
         }),
       );
-      const closed = await punch().expect(503);
-      expect(closed.body.code).toBe('EVIDENCE_UNAVAILABLE');
+      const closed = await punch().expect(400);
+      expect(closed.body.code).toBe('INVALID_PHOTO');
       expect(
         (await get('/api/attendance/history', userCookie).expect(200)).body
           .items,

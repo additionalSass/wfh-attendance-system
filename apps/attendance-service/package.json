@@ -23,7 +23,11 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "test:phase5": "bash test/disposable-mysql.sh phase5",
-    "test:schema": "bash test/disposable-mysql.sh"
+    "test:schema": "bash test/disposable-mysql.sh",
+    "evidence:keygen": "node scripts/generate-evidence-key.mjs",
+    "evidence:maintain": "node dist/evidence/maintenance-cli.js",
+    "test:phase6": "bash test/disposable-mysql.sh phase6",
+    "evidence:benchmark": "node scripts/benchmark-evidence.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -32,8 +36,10 @@
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/typeorm": "^12.0.3",
     "mysql2": "^3.26.1",
+    "onnxruntime-node": "1.31.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "sharp": "0.35.6",
     "typeorm": "^1.1.4"
   },
   "devDependencies": {
@@ -47,7 +53,6 @@
     "oxlint": "^1.58.0",
     "oxlint-tsgolint": "^7.0.2001",
     "prettier": "^3.4.2",
-    "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",

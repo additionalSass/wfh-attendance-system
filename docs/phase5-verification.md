@@ -1,3 +1,5 @@
+> Phase 6 supersedes the original unavailable-photo behavior described in this historical record. Complete the [additional evidence setup](phase6-verification.md) before starting the current Attendance service. `test:phase5` now generates temporary evidence keys for startup and expects invalid synthetic bytes to be rejected by the normal provider.
+
 # Run and verify Phase 5
 
 ## Disposable demonstration

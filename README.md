@@ -8,7 +8,7 @@ This project aims to provide a work-from-home attendance platform for employees 
 
 The application is designed to support Indonesian working environments, multiple time zones, configurable work schedules, photographic attendance evidence, and role-based access control.
 
-Phase 5 implements the attendance backend, including scheduling, CICO, HR monitoring and manual-evidence review. Real photo preparation is the Phase 6 dependency. An eligible new punch on the normal service returns `503 EVIDENCE_UNAVAILABLE`. The disposable demonstration exercises successful transactions with an injected test provider. [Run the demonstration](docs/phase5-verification.md) · [Attendance API](docs/attendance-api.md)
+Phase 6 implements real JPEG/PNG evidence submission, local face-presence detection, private encrypted storage, native ML-KEM-768/HKDF-SHA-384/AES-256-GCM protection, audited HR retrieval and bounded retention/reconciliation. Phase 5 attendance timing, immutable reviews, 24-hour replay and pinned mTLS remain in place. No employee/HR React screens yet. [Start and verify Phase 6](docs/phase6-verification.md) · [Security and lifecycle design](docs/phase6-evidence.md) · [Attendance API](docs/attendance-api.md)
 
 ## Fundamental Project Objectives
 
@@ -132,6 +132,10 @@ Follow the [database setup and verification commands](docs/database.md) to initi
 
 After migration, provision the dedicated `attendance_runtime` login and configure the service CA, gateway client certificate and Attendance server certificate. Existing local environments need the new runtime password, certificate paths and an HTTPS Attendance service URL. [Local setup steps](docs/phase5-verification.md#start-local-services)
 
+### Configure real photo evidence
+
+Before starting Attendance, [generate the explicit ML-KEM key, configure absolute private storage/model paths and build the child worker](docs/phase6-verification.md#start-a-persistent-local-demonstration). Missing keys or an invalid model stop startup. The normal service now accepts validated real photographs; there is no production synthetic-evidence bypass. [Key rotation and retention operations](docs/phase6-evidence.md).
+
 ### Start Applications
 
 Run each application in a separate terminal from the repository root.
@@ -172,7 +176,7 @@ The application follows a security-caring development approach, including:
 - Environment-based secret management.
 - Controlled database schema changes through migrations.
 - Session-based authentication and server-side role-based authorization.
-- Planned post-quantum protection of photographic evidence using ML-KEM-768 and authenticated encryption.
+- Application-layer post-quantum protection of stored photographs using native ML-KEM-768, HKDF-SHA-384 and AES-256-GCM.
 
 Photographic evidence is intended to support attendance recording rather than provide definitive proof of physical location, identity, or actual working hours.
 
@@ -261,11 +265,20 @@ WORKFORCE_PHASE4_E2E=1 npm run test:e2e -w apps/workforce-service
 | 4A | Authentication, password setup/reset, logout, RBAC, first-admin provisioning and HR employee CRUD implemented. |
 | 4B | Completed and reverified. The eight Attendance tables, historical snapshots, constraints and writer grants support the Phase 5 runtime. |
 | **5** | **Implemented and verified on disposable TLS MySQL 8.4.13.** Per-request Workforce identity, pinned gateway mTLS, schedule administration, transactional CICO, 24-hour replay, employee history, HR monitoring and manual review. Includes concurrency tests and preliminary backend measurements. |
-| **6** | **Next.** Real image and face-presence validation, private storage/retrieval, ML-KEM-768 with authenticated encryption, reconciliation and retention. |
+| **6** | **Implemented; verification record linked below.** Real photos, bounded local UltraFace detection, native ML-KEM envelope encryption, private durable storage, audited HR retrieval, immutable review integration and separate maintenance retention/reconciliation. Production deployment and representative detector accuracy/capacity validation remain outstanding. |
 | 7 | Planned. React login/reset, camera permission/capture/retake, manual upload, history, HR directory, monitoring and review. HR can review evidence and read historical punches. |
 | 8 | Planned. Application containers, HTTPS, cross-application and performance tests, GitHub Actions, demonstration and delivery. |
 
 Tests accompany each phase. Employee and HR attendance screens arrive in Phase 7.
+
+### Verify Phase 6
+
+```bash
+npm run test:phase6 -w apps/attendance-service
+npm run evidence:benchmark -w apps/attendance-service
+```
+
+The disposable runner includes all earlier schema, Workforce and attendance checks, plus actual image/face/crypto/storage/retrieval/retention tests and authenticated HTTP measurements. [Commands, limitations, results and storage estimates](docs/phase6-verification.md) · [Implementation report and handoff](docs/phase6-implementation-report.md).
 
 ### Verify Phase 5
 

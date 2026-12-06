@@ -187,6 +187,16 @@ export class AttendanceReads {
     const [p] = await this.db.query(photoSelect + ' WHERE p.event_id=?', [id]);
     return p ?? missing();
   }
+  async audit(actor: Actor, id: number) {
+    requireHr(actor);
+    await this.photo(actor, id);
+    return {
+      items: await this.db.query(
+        `SELECT id,actor_employee_id actorEmployeeId,action,${utc('recorded_at')} recordedAt FROM evidence_audit WHERE event_id=? ORDER BY id LIMIT 100`,
+        [id],
+      ),
+    };
+  }
   async history(actor: Actor, id: number) {
     requireHr(actor);
     if (

@@ -1,5 +1,9 @@
+import type { Response } from 'express';
+import { EvidencePreparation } from './evidence.js';
 import {
   Body,
+  Res,
+  StreamableFile,
   Controller,
   Get,
   Headers,
@@ -64,6 +68,7 @@ export class HrAttendance {
     @Inject(AttendanceReads) private readonly read: AttendanceReads,
     @Inject(AttendanceWrites) private readonly write: AttendanceWrites,
     @Inject(Scheduling) private readonly schedule: Scheduling,
+    @Inject(EvidencePreparation) private readonly evidence: EvidencePreparation,
   ) {}
   @Get()
   list(@CurrentActor() a: Actor, @Query() q: unknown) {
@@ -80,6 +85,24 @@ export class HrAttendance {
   @Get('evidence/:id')
   photo(@CurrentActor() a: Actor, @Param('id') id: string) {
     return this.read.photo(a, integer(id, 'eventId'));
+  }
+  @Get('evidence/:id/photo')
+  async content(
+    @CurrentActor() a: Actor,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const bytes = await this.evidence.retrieve(a, integer(id, 'eventId'));
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': 'inline; filename="attendance-evidence.jpg"',
+    });
+    return new StreamableFile(bytes, { type: 'image/jpeg' });
+  }
+  @Get('evidence/:id/audit')
+  audit(@CurrentActor() a: Actor, @Param('id') id: string) {
+    return this.read.audit(a, integer(id, 'eventId'));
   }
   @Get('evidence/:id/reviews')
   reviews(@CurrentActor() a: Actor, @Param('id') id: string) {

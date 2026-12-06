@@ -1,5 +1,7 @@
+import { uploadBudget } from './upload-budget.js';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 export function configureGatewayHttp(app: NestExpressApplication) {
+  app.use(uploadBudget(/^\/api\/attendance\/check-(in|out)(?:\?|$)/u));
   app.useBodyParser('raw', {
     type: (req) =>
       req.method === 'POST' &&

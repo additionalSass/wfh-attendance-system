@@ -9,8 +9,8 @@ import { AttendanceWrites } from './attendance/attendance-writes.js';
 import { Scheduling } from './attendance/schedule.js';
 import {
   EvidencePreparation,
-  UnavailableEvidence,
 } from './attendance/evidence.js';
+import { PhotoEvidenceService } from './evidence/service.js';
 import { RuntimeGrants } from './database/runtime-grants.js';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
@@ -46,7 +46,7 @@ import {
     HrGuard,
     { provide: APP_GUARD, useClass: GatewayPeer },
     { provide: APP_FILTER, useClass: AttendanceErrors },
-    { provide: EvidencePreparation, useClass: UnavailableEvidence },
+    { provide: EvidencePreparation, useClass: PhotoEvidenceService },
   ],
 })
 export class AppModule {}

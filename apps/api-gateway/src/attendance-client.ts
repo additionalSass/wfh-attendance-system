@@ -16,7 +16,7 @@ export function verifiedActor(profile: unknown) {
     string,
     unknown
   >;
-  const validId = (n: unknown) =>
+  const validId = (n: unknown): n is number =>
     typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 4294967295;
   if (
     !validId(id) ||
@@ -40,6 +40,7 @@ export class AttendanceClient implements OnModuleDestroy {
     method = 'GET',
     headers: Record<string, string> = {},
     body?: unknown,
+    photo = false,
   ): Promise<unknown> {
     const url = URL.parse(serviceUrl('ATTENDANCE'));
     if (!url || url.protocol !== 'https:' || url.href !== url.origin + '/')
@@ -71,25 +72,29 @@ export class AttendanceClient implements OnModuleDestroy {
             path,
             method,
             headers,
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(20000),
           },
           (res) => {
             const chunks: Buffer[] = [];
             let length = 0;
             res.on('data', (chunk: Buffer) => {
               length += chunk.length;
-              if (length > 1024 * 1024)
+              if (length > (photo ? 5 * 1024 * 1024 : 1024 * 1024))
                 res.destroy(new Error('Response too large'));
               else chunks.push(chunk);
             });
             res.on('error', reject);
             res.on('end', () => {
               try {
+                if (photo && res.statusCode === 200) {
+                  if (res.headers['content-type']?.split(';')[0] !== 'image/jpeg') { reject(unavailable()); return; }
+                  resolve(Buffer.concat(chunks)); return;
+                }
                 const data = JSON.parse(Buffer.concat(chunks).toString());
                 const status = res.statusCode ?? 503;
                 if (status >= 200 && status < 300) resolve(data);
                 else if (
-                  [400, 403, 404, 409, 503].includes(status) &&
+                  [400, 403, 404, 409, 410, 413, 429, 503].includes(status) &&
                   typeof data.code === 'string' &&
                   /^[A-Z_]{2,48}$/u.test(data.code) &&
                   typeof data.message === 'string'

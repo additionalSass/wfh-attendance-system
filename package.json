@@ -16,5 +16,8 @@
     "dev:web": "npm run dev -w apps/web",
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present"
+  },
+  "allowScripts": {
+    "onnxruntime-node@1.31.1": true
   }
 }

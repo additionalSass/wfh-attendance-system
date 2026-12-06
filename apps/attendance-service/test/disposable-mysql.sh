@@ -104,8 +104,11 @@ bash ../../infrastructure/tls/create-local-certs.sh "$ca_dir/service"
 export ATTENDANCE_TLS_CA="$ca_dir/service/ca.pem" ATTENDANCE_TLS_CERT="$ca_dir/service/attendance.pem"
 export GATEWAY_TLS_CERT="$ca_dir/service/gateway.pem" ATTENDANCE_TLS_KEY="$ca_dir/service/attendance.key"
 export GATEWAY_TLS_KEY="$ca_dir/service/gateway.key"
+export EVIDENCE_KEY_MANIFEST="$ca_dir/keys/keys.json" EVIDENCE_ACTIVE_KEY_ID=test-key
+export EVIDENCE_STORAGE_DIR="$ca_dir/evidence" EVIDENCE_MODEL_FILE="$PWD/models/ultraface-rfb-320.onnx"
+npm run evidence:keygen -- "$ca_dir/keys" test-key
 npm run test:e2e -- test/app.e2e-spec.ts --no-file-parallelism
-if [[ ${1:-} != phase5 ]]; then exit 0; fi
+if [[ ${1:-} != phase5 && ${1:-} != phase6 ]]; then exit 0; fi
 
 export PHASE5_TEST_SERVER="$ATTENDANCE_SCHEMA_TEST_SERVER"
 export WORKFORCE_DB_NAME=workforce_5_test WORKFORCE_DB_USER=workforce_5_test
@@ -131,3 +134,15 @@ export OTHER_TEST_CERT="$ca_dir/other.pem" OTHER_TEST_KEY="$ca_dir/other.key"
 export PHASE5_METRICS_FILE="$ca_dir/performance.jsonl"
 npm run test:e2e -- phase5 --no-file-parallelism --reporter=verbose
 cat "$PHASE5_METRICS_FILE"
+if [[ ${1:-} == phase6 ]]; then
+  admin_sql < ../../infrastructure/mysql/attendance-maintenance.sql
+  ATTENDANCE_MAINTENANCE_PASSWORD=$(openssl rand -hex 24)
+  export ATTENDANCE_MAINTENANCE_PASSWORD
+  admin_sql <<SQL
+CREATE USER 'attendance_maintenance'@'%' IDENTIFIED BY '$ATTENDANCE_MAINTENANCE_PASSWORD' REQUIRE SSL;
+GRANT 'attendance_retention' TO 'attendance_maintenance'@'%';
+SET DEFAULT ROLE 'attendance_retention' TO 'attendance_maintenance'@'%';
+SQL
+  npm run evidence:maintain -- --batch=10
+  npm run test:e2e -- phase6 --no-file-parallelism --reporter=verbose
+fi
