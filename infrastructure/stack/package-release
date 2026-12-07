@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Export the images of the running, verified installation and its runtime files.
+set -euo pipefail
+out=$(realpath "${1:?Supply an empty output directory}")
+cd "$(dirname "$0")/../.."
+revision=$(git rev-parse HEAD)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+archive="wfh-stack-$revision-linux-amd64.tar.gz"
+[[ -d $out && ! -e $out/$archive && ! -e $out/$archive.sha256 ]] || {
+  echo 'Choose an output directory without an existing release.' >&2; exit 1
+}
+images=()
+for service in workforce attendance gateway web; do
+  container=$(infrastructure/stack/stack compose ps -q "$service")
+  image=$(docker container inspect -f '{{.Image}}' "$container")
+  platform=$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image") || {
+    echo "The running $service image is no longer available for export. Verify the current images before packaging." >&2
+    exit 1
+  }
+  [[ $platform == linux/amd64 ]] || { echo "Unexpected $service platform: $platform" >&2; exit 1; }
+  tag="wfh-release/$service:$revision"
+  docker image tag "$image" "$tag"
+  images+=("$tag")
+  printf '%s_IMAGE=%s\n' "${service^^}" "$tag" >> "$work/release-images.env"
+done
+docker image save -o "$work/images.tar" "${images[@]}"
+# The explicit file list keeps the installation's data, keys and settings local.
+tar -czf "$work/$archive" compose.stack.yaml infrastructure/stack/stack \
+  infrastructure/stack/{grants.mjs,mysql-entrypoint.sh,smoke.mjs} \
+  infrastructure/mysql/{attendance-writer.sql,attendance-maintenance.sql,init/01-create-databases.sh} \
+  infrastructure/tls/create-local-certs.sh apps/attendance-service/scripts/generate-evidence-key.mjs \
+  -C "$work" release-images.env images.tar
+(cd "$work" && sha256sum "$archive" > "$archive.sha256")
+mv "$work/$archive" "$work/$archive.sha256" "$out/"

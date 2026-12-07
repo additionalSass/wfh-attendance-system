@@ -133,7 +133,7 @@
   "isolatedStages": {
     "node": "v26.14.0",
     "openssl": "3.5.9",
-    "cpu": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz",
+    "cpu": "Intel(R) Core(TM) i7-9750H CPU",
     "logicalCpus": 12,
     "os": "6.18.58.1-microsoft-standard-WSL2",
     "inputBytes": 791555,

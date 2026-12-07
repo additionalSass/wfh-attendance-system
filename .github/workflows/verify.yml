@@ -1,0 +1,93 @@
+name: Verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      package_release:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test --workspaces --if-present
+      - run: npm run test:e2e -w apps/api-gateway
+      - run: npm exec -w apps/web -- playwright install --with-deps chromium
+      - run: npm run test:dev-proxy -w apps/web
+      - run: npm run test:phase7 -w apps/web
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Initialize an installation outside the checkout
+        run: |
+          export WFH_STACK_DIR="$RUNNER_TEMP/assessment stack"
+          echo "WFH_STACK_DIR=$WFH_STACK_DIR" >> "$GITHUB_ENV"
+          infrastructure/stack/stack init
+      - name: Check that the installation owns its project, password and port
+        env:
+          COMPOSE_PROJECT_NAME: unrelated-project
+          WORKFORCE_RUNTIME_PASSWORD: unrelated-password
+          HTTPS_PORT: '443'
+        run: |
+          infrastructure/stack/stack compose config --format json | node -e '
+            const config = JSON.parse(require("node:fs").readFileSync(0));
+            const assert = require("node:assert/strict");
+            assert.match(config.name, /^wfh-stack-/);
+            assert.ok(config.services.workforce.environment.WORKFORCE_DB_PASSWORD !== process.env.WORKFORCE_RUNTIME_PASSWORD);
+            assert.equal(config.services.web.environment.HTTPS_PORT, "8443");'
+      - run: infrastructure/stack/stack up
+      - name: Check the fresh database administrator account
+        run: |
+          # The password is expanded inside the MySQL container.
+          # shellcheck disable=SC2016
+          root_hosts=$(infrastructure/stack/stack compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N' <<'SQL'
+          SELECT Host FROM mysql.user WHERE User='root';
+          SQL
+          )
+          test "$root_hosts" = localhost
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - run: npm exec -w apps/web -- playwright install --with-deps chromium
+      - run: infrastructure/stack/verify-local --browser
+      - run: infrastructure/stack/stack compose run --rm --no-deps retention --batch=10
+      - name: Export and install the tested Linux images
+        run: |
+          mkdir "$RUNNER_TEMP/delivery"
+          infrastructure/stack/package-release "$RUNNER_TEMP/delivery"
+          export WFH_RELEASES_DIR="$RUNNER_TEMP/releases"
+          infrastructure/stack/install-release "$RUNNER_TEMP/delivery/wfh-stack-$GITHUB_SHA-linux-amd64.tar.gz"
+          "$WFH_RELEASES_DIR/$GITHUB_SHA/infrastructure/stack/stack" compose cp \
+            web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/browser-root.crt"
+          echo '127.0.0.1 wfh.localhost' | sudo tee -a /etc/hosts
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/browser-root.crt" node infrastructure/stack/smoke.mjs https://wfh.localhost:8443
+      - name: Pass the release bundle to the approval job
+        if: inputs.package_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wfh-stack-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

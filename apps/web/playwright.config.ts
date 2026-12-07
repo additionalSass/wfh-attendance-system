@@ -4,8 +4,9 @@ export default defineConfig({
   testMatch: "*.spec.ts",
   fullyParallel: false,
   workers: 1,
-  timeout: 90000,
-  expect: { timeout: 15000 },
+  timeout: 180000,
+  // The browser API client can wait 30 seconds before reporting a failed write.
+  expect: { timeout: 35000 },
   retries: 0,
   reporter: "list",
   outputDir: "test-results",

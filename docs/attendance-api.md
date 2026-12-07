@@ -1,6 +1,6 @@
 # Gateway API
 
-Browser requests use the session cookie. Writes need the exact `PUBLIC_APP_ORIGIN` and a JSON body where applicable. Punches use a binary body. The cookie is HttpOnly and SameSite=Strict, with Secure enabled on HTTPS. The gateway resolves the current Workforce identity before forwarding protected attendance requests over pinned mTLS.
+Browser requests use the session cookie. Writes need the exact `PUBLIC_APP_ORIGIN` and a JSON body where applicable. Punches use a binary body. Sessions expire after eight hours. Workforce stores only the session token hash. The cookie is HttpOnly and SameSite=Strict, with Secure enabled on HTTPS. The gateway resolves the current Workforce identity before forwarding protected attendance requests over pinned mTLS.
 
 ## Accounts
 

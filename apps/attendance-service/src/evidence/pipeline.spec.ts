@@ -53,24 +53,26 @@ describe('Native standardized KEM and authenticated evidence envelope', () => {
     expect(decapsulate(old.privateKey, k.ciphertext)).toEqual(k.sharedKey);
   });
   it('round trips a real image and randomizes identical plaintext', () => {
-    expect(c.decrypt(id, envelope, expected)).toEqual(photo);
+    expect(c.decrypt(id, envelope, expected).equals(photo)).toBe(true);
     expect(
-      c.encrypt(id, context, { bytes: photo, width: 512, height: 512 }),
-    ).not.toEqual(envelope);
+      c
+        .encrypt(id, context, { bytes: photo, width: 512, height: 512 })
+        .equals(envelope),
+    ).toBe(false);
   });
   it('retains old decryption while activating a new encryption key', () => {
     const rotated = new EvidenceCrypto('next');
     rotated.add('old', old.publicKey, old.privateKey);
     rotated.add('next', next.publicKey, next.privateKey);
-    expect(rotated.decrypt(id, envelope, expected)).toEqual(photo);
+    expect(rotated.decrypt(id, envelope, expected).equals(photo)).toBe(true);
     const e = rotated.encrypt(id, context, {
       bytes: photo,
       width: 512,
       height: 512,
     });
-    expect(rotated.decrypt(id, e, { ...expected, keyId: 'next' })).toEqual(
-      photo,
-    );
+    expect(
+      rotated.decrypt(id, e, { ...expected, keyId: 'next' }).equals(photo),
+    ).toBe(true);
   });
   it('rejects a mismatched key pair and a wrong but internally valid private key', () => {
     expect(() => c.add('bad', old.publicKey, next.privateKey)).toThrow();
@@ -112,7 +114,7 @@ describe('Native standardized KEM and authenticated evidence envelope', () => {
         ? 2
         : field === 'oversized'
           ? 'A'.repeat(10000)
-          : String(h[p]).replace(/^./u, first => first === 'X' ? 'Y' : 'X');
+          : String(h[p]).replace(/^./u, (first) => (first === 'X' ? 'Y' : 'X'));
     const header = Buffer.from(JSON.stringify(h)),
       prefix = Buffer.from(e.subarray(0, 12));
     prefix.writeUInt32BE(header.length, 8);

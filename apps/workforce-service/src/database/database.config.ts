@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ConfigService } from '@nestjs/config';
@@ -20,9 +21,15 @@ const databaseCaFile = new URL(
 export function createDatabaseOptions(
   config: ConfigService,
 ): DataSourceOptions {
+  const host = config.getOrThrow<string>('MYSQL_HOST');
+  const verifyIdentity =
+    config.get('NODE_ENV') === 'production' ||
+    config.get('MYSQL_VERIFY_IDENTITY') === 'true';
+  if (verifyIdentity && isIP(host))
+    throw new Error('Use the DNS name on the MySQL certificate');
   return {
     type: 'mysql',
-    host: config.getOrThrow<string>('MYSQL_HOST'),
+    host,
     port: Number(config.getOrThrow('MYSQL_PORT')),
     username: config.getOrThrow<string>('WORKFORCE_DB_USER'),
     password: config.getOrThrow<string>('WORKFORCE_DB_PASSWORD'),
@@ -44,7 +51,7 @@ export function createDatabaseOptions(
         'utf8',
       ),
       rejectUnauthorized: true,
-      verifyIdentity: false,
+      verifyIdentity,
     },
   };
 }

@@ -1,12 +1,16 @@
-# Local demo
+# Native development on Linux or WSL2
+
+For the single-origin HTTPS installation, follow the [container guide](deployment.md). This guide runs the applications directly on the host.
 
 Run these commands from the repo root on Linux or WSL2 with Node 26.14.0, npm, Bash, OpenSSL, and Docker with Compose. In WSL2, keep the checkout on the Linux filesystem.
 
 ## 1. Configure the app
 
 ```bash
-npm ci
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
+umask 077
 test -f .env || cp .env.example .env
+chmod 600 .env
 mkdir -p -m 700 secrets
 ```
 

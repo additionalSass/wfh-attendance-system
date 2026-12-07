@@ -1,0 +1,203 @@
+name: ${STACK_PROJECT:?Run the stack init command}
+x-service: &service
+  user: "${STACK_UID}:${STACK_GID}"
+  restart: unless-stopped
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+x-db: &db
+  NODE_ENV: production
+  MYSQL_HOST: mysql
+  MYSQL_PORT: 3306
+x-workforce: &workforce
+  <<: *db
+  WORKFORCE_DB_NAME: workforce_db
+  WORKFORCE_DB_CA_FILE: /tls/ca.pem
+x-attendance: &attendance
+  <<: *db
+  ATTENDANCE_DB_NAME: attendance_db
+  ATTENDANCE_DB_CA_FILE: /tls/ca.pem
+services:
+  mysql:
+    image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    restart: unless-stopped
+    entrypoint: [sh, /mysql-entrypoint.sh]
+    command: [--default-time-zone=+00:00, --innodb-buffer-pool-size=128M, --max-connections=60]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_ROOT_HOST: localhost
+      WORKFORCE_DB_PASSWORD: ${WORKFORCE_DB_PASSWORD:?}
+      ATTENDANCE_DB_PASSWORD: ${ATTENDANCE_DB_PASSWORD:?}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infrastructure/mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./infrastructure/stack/mysql-entrypoint.sh:/mysql-entrypoint.sh:ro
+      - ${STACK_DIR}/tls/ca.pem:/certs/ca.pem:ro
+      - ${STACK_DIR}/tls/mysql.pem:/certs/mysql.pem:ro
+      - ${STACK_DIR}/tls/mysql.key:/certs/mysql.key:ro
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD="$$WORKFORCE_DB_PASSWORD" mysql --protocol=TCP -hmysql --ssl-mode=VERIFY_IDENTITY --ssl-ca=/certs/ca.pem -uworkforce_app workforce_db -Ne "SELECT 1"']
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  workforce:
+    <<: *service
+    image: &workforce-image ${WORKFORCE_IMAGE:-${STACK_PROJECT}-workforce}
+    build: {context: ., target: service, args: {APP: workforce-service}}
+    environment:
+      <<: *workforce
+      HOST: 0.0.0.0
+      WORKFORCE_DB_USER: workforce_runtime
+      WORKFORCE_DB_PASSWORD: ${WORKFORCE_RUNTIME_PASSWORD:?}
+      WORKFORCE_TLS_CERT: /tls/workforce.pem
+      WORKFORCE_TLS_KEY: /tls/workforce.key
+      WORKFORCE_SERVICE_KEY: ${WORKFORCE_SERVICE_KEY:?}
+      PUBLIC_APP_ORIGIN: https://${SITE_HOST}:${HTTPS_PORT}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESET_EMAIL_FROM: ${RESET_EMAIL_FROM:-}
+    volumes:
+      - ${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro
+      - ${STACK_DIR}/tls/workforce.pem:/tls/workforce.pem:ro
+      - ${STACK_DIR}/tls/workforce.key:/tls/workforce.key:ro
+    networks: [services, database]
+    depends_on: {mysql: {condition: service_healthy}}
+    healthcheck:
+      test: [CMD, env, NODE_EXTRA_CA_CERTS=/tls/ca.pem, node, -e, "fetch('https://workforce:3001/health').then(r=>process.exit(+!r.ok))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+  attendance:
+    <<: *service
+    image: &attendance-image ${ATTENDANCE_IMAGE:-${STACK_PROJECT}-attendance}
+    build: {context: ., target: attendance, args: {APP: attendance-service}}
+    environment:
+      <<: *attendance
+      HOST: 0.0.0.0
+      ATTENDANCE_RUNTIME_PASSWORD: ${ATTENDANCE_RUNTIME_PASSWORD:?}
+      ATTENDANCE_TLS_CA: /tls/ca.pem
+      ATTENDANCE_TLS_CERT: /tls/attendance.pem
+      ATTENDANCE_TLS_KEY: /tls/attendance.key
+      GATEWAY_TLS_CERT: /tls/gateway.pem
+      EVIDENCE_KEY_MANIFEST: /keys/keys.json
+      EVIDENCE_ACTIVE_KEY_ID: ${EVIDENCE_ACTIVE_KEY_ID}
+      EVIDENCE_STORAGE_DIR: /evidence
+      EVIDENCE_WORKERS: ${EVIDENCE_WORKERS:-1}
+      ATTENDANCE_GEOCODER_URL: ${ATTENDANCE_GEOCODER_URL:-}
+      ATTENDANCE_GEOCODER_NAME: ${ATTENDANCE_GEOCODER_NAME:-}
+      ATTENDANCE_IP_GEOCODER_URL: ${ATTENDANCE_IP_GEOCODER_URL:-}
+      ATTENDANCE_IP_GEOCODER_NAME: ${ATTENDANCE_IP_GEOCODER_NAME:-}
+    volumes:
+      - ${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro
+      - ${STACK_DIR}/tls/attendance.pem:/tls/attendance.pem:ro
+      - ${STACK_DIR}/tls/attendance.key:/tls/attendance.key:ro
+      - ${STACK_DIR}/tls/gateway.pem:/tls/gateway.pem:ro
+      - ${STACK_DIR}/keys:/keys:ro
+      - ${STACK_DIR}/evidence:/evidence
+    depends_on: {mysql: {condition: service_healthy}}
+    networks: [services, database]
+    healthcheck:
+      test: [CMD, node, -e, "require('net').connect(3002,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+  gateway:
+    <<: *service
+    image: ${GATEWAY_IMAGE:-${STACK_PROJECT}-gateway}
+    build: {context: ., target: service, args: {APP: api-gateway}}
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PUBLIC_APP_ORIGIN: https://${SITE_HOST}:${HTTPS_PORT}
+      GATEWAY_TRUSTED_PROXIES: ${EDGE_SUBNET}
+      WORKFORCE_URL: https://workforce:3001
+      WORKFORCE_SERVICE_KEY: ${WORKFORCE_SERVICE_KEY:?}
+      NODE_EXTRA_CA_CERTS: /tls/ca.pem
+      ATTENDANCE_URL: https://attendance:3002
+      ATTENDANCE_TLS_CA: /tls/ca.pem
+      GATEWAY_TLS_CERT: /tls/gateway.pem
+      GATEWAY_TLS_KEY: /tls/gateway.key
+    volumes:
+      - ${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro
+      - ${STACK_DIR}/tls/gateway.pem:/tls/gateway.pem:ro
+      - ${STACK_DIR}/tls/gateway.key:/tls/gateway.key:ro
+    networks: [edge, services]
+    depends_on:
+      workforce: {condition: service_healthy}
+      attendance: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(+!r.ok))"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+  web:
+    image: ${WEB_IMAGE:-${STACK_PROJECT}-web}
+    build: {context: ., target: web, args: {APP: web}}
+    environment:
+      SITE_HOST: ${SITE_HOST}
+      HTTPS_PORT: ${HTTPS_PORT}
+      HTTP_PORT: ${HTTP_PORT}
+    restart: unless-stopped
+    depends_on: {gateway: {condition: service_healthy}}
+    ports:
+      - "${BIND_IP}:${HTTPS_PORT}:${HTTPS_PORT}"
+      - "${BIND_IP}:${HTTP_PORT}:${HTTP_PORT}"
+    networks:
+      edge:
+        aliases: ["${SITE_HOST}"]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null "https://$$SITE_HOST:$$HTTPS_PORT/health"']
+      interval: 10s
+      timeout: 6s
+      retries: 18
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+  migrate-workforce:
+    profiles: [operations]
+    image: *workforce-image
+    user: "${STACK_UID}:${STACK_GID}"
+    command: [node, /app/node_modules/typeorm/cli.js, migration:run, -d, dist/database/data-source.js]
+    environment:
+      <<: *workforce
+      WORKFORCE_DB_USER: workforce_app
+      WORKFORCE_DB_PASSWORD: ${WORKFORCE_DB_PASSWORD:?}
+    volumes: ["${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro"]
+    networks: [database]
+  migrate-attendance:
+    profiles: [operations]
+    image: *attendance-image
+    user: "${STACK_UID}:${STACK_GID}"
+    command: [node, /app/node_modules/typeorm/cli.js, migration:run, -d, dist/database/data-source.js]
+    environment:
+      <<: *attendance
+      ATTENDANCE_DB_USER: attendance_app
+      ATTENDANCE_DB_PASSWORD: ${ATTENDANCE_DB_PASSWORD:?}
+    volumes: ["${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro"]
+    networks: [database]
+  retention:
+    profiles: [operations]
+    image: *attendance-image
+    user: "${STACK_UID}:${STACK_GID}"
+    entrypoint: [node, dist/evidence/maintenance-cli.js]
+    command: [--batch=100]
+    environment:
+      <<: *attendance
+      EVIDENCE_STORAGE_DIR: /evidence
+      ATTENDANCE_MAINTENANCE_PASSWORD: ${ATTENDANCE_MAINTENANCE_PASSWORD:?}
+    volumes:
+      - ${STACK_DIR}/tls/ca.pem:/tls/ca.pem:ro
+      - ${STACK_DIR}/evidence:/evidence
+    networks: [database]
+networks:
+  database: {internal: true}
+  services: {}
+  edge:
+    ipam:
+      config: [{subnet: "${EDGE_SUBNET}"}]
+volumes:
+  mysql_data: {}
+  caddy_data: {}
+  caddy_config: {}

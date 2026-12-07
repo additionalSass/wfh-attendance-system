@@ -9,9 +9,14 @@ const app = await NestFactory.create<NestExpressApplication>(AppModule, {
   httpsOptions: serverTls(new ConfigService()),
   bodyParser: false,
 });
-app.use(uploadBudget(/^\/internal\/attendance\/check-(in|out)(?:\?|$)/u));
+const punch = /^\/internal\/attendance\/check-(in|out)\/?(?:\?|$)/iu;
+app.use(uploadBudget(punch));
 app.useBodyParser('raw', {
-  type: 'application/octet-stream',
+  type: (req) =>
+    req.method === 'POST' &&
+    punch.test(req.url ?? '') &&
+    req.headers['content-type']?.split(';')[0].trim().toLowerCase() ===
+      'application/octet-stream',
   limit: '5mb',
   inflate: false,
 });

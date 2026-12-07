@@ -20,7 +20,7 @@ See the [envelope implementation](../apps/attendance-service/src/evidence/crypto
 | Attendance metadata, including location and reviews | Eligible after 12 calendar months from the saved local work date. Deletion waits for all linked photos and receipts to clear. |
 | Request receipts | 24 hours from insertion. Replay leaves the expiry unchanged. |
 
-Provision the separate maintenance login with a 48-character hex `ATTENDANCE_MAINTENANCE_PASSWORD`. Use `--apply` only after reviewing the dry-run output. The maintenance process needs access to the same private storage directory.
+The full Compose stack provisions the maintenance login during setup. See the [container retention command](deployment.md#operations-and-recovery). For native development, provision the separate maintenance login with a 48-character hex `ATTENDANCE_MAINTENANCE_PASSWORD`. Use `--apply` only after reviewing the dry-run output. The maintenance process needs access to the same private storage directory.
 
 ```bash
 bash infrastructure/mysql/provision-attendance-maintenance.sh

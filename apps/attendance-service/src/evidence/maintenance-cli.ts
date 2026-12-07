@@ -17,9 +17,7 @@ if (args.some((a) => a !== '--apply' && !/^--batch=[0-9]{1,4}$/u.test(a)))
   );
 const config = new ConfigService();
 const db = new DataSource({
-  ...createDatabaseOptions(config),
-  username: 'attendance_maintenance',
-  password: config.getOrThrow<string>('ATTENDANCE_MAINTENANCE_PASSWORD'),
+  ...createDatabaseOptions(config, 'maintenance'),
   poolSize: 1,
 });
 const storage = new PrivateStorage(config.getOrThrow('EVIDENCE_STORAGE_DIR'));

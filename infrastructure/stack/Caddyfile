@@ -1,0 +1,49 @@
+{
+	admin off
+	https_port {$HTTPS_PORT}
+	http_port {$HTTP_PORT}
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			write 90s
+			idle 2m
+		}
+	}
+}
+
+https://{$SITE_HOST}:{$HTTPS_PORT} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Referrer-Policy no-referrer
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		-Server
+	}
+	request_body {
+		max_size 5242880
+	}
+	@api path /api /api/*
+	handle @api {
+		header Cache-Control no-store
+		reverse_proxy gateway:3000
+	}
+	handle /health {
+		header Cache-Control no-store
+		reverse_proxy gateway:3000
+	}
+	handle /assets/* {
+		root * /srv
+		@exists file
+		header @exists Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		root * /srv
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}

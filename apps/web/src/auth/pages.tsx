@@ -28,15 +28,14 @@ function AuthFrame({
   return (
     <main className="auth-layout">
       <aside className="auth-intro">
-        <span className="brand-kicker">WORKSPACE • WFH</span>
+        <span className="brand-kicker">SPACE • WFH</span>
         <h1>
           Present from home.
           <br />
           Connected at work.
         </h1>
         <p>
-          Record attendance and manage employee information in one organized
-          workspace.
+          Record attendance and manage employee information in one organized space.
         </p>
         <div className="auth-note">
           An attendance platform demonstration for Indonesian workplaces.

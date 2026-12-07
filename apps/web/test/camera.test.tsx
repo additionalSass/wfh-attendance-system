@@ -72,11 +72,15 @@ describe("camera and photograph handling (simulated devices)", () => {
     const view = render(<CameraCapture onCapture={capture} />);
     await userEvent.click(screen.getByRole("button", { name: "Start camera" }));
     const video = screen.getByLabelText("Live camera preview");
+    fireEvent.loadedData(video);
+    expect(
+      screen.getByRole("button", { name: "Capture photo" }),
+    ).toBeDisabled();
     Object.defineProperties(video, {
       videoWidth: { value: 1280 },
       videoHeight: { value: 720 },
     });
-    fireEvent.loadedData(video);
+    fireEvent.resize(video);
     await userEvent.click(
       screen.getByRole("button", { name: "Capture photo" }),
     );

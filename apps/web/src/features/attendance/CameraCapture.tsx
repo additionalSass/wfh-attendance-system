@@ -65,9 +65,19 @@ export function CameraCapture({
       if (alive.current && revision === attempt.current) setBusy(false);
     }
   }
+  function updateReadiness() {
+    const el = video.current;
+    setReady(Boolean(stream.current && el?.videoWidth && el.videoHeight));
+  }
   function capture() {
     const el = video.current;
-    if (!el?.videoWidth || !el.videoHeight) return;
+    if (!el?.videoWidth || !el.videoHeight) {
+      setReady(false);
+      setError(
+        "Waiting for a camera frame. Restart the camera if the preview stays blank.",
+      );
+      return;
+    }
     const canvas = document.createElement("canvas");
     const scale = Math.min(1, 1600 / Math.max(el.videoWidth, el.videoHeight));
     canvas.width = Math.round(el.videoWidth * scale);
@@ -107,14 +117,16 @@ export function CameraCapture({
         muted
         playsInline
         autoPlay
-        onLoadedData={() => setReady(true)}
+        onLoadedData={updateReadiness}
+        onResize={updateReadiness}
+        onPlaying={updateReadiness}
       />
       {error && <Alert role="alert" type="warning" title={error} showIcon />}
       <Space wrap>
         <Button onClick={() => void start()} loading={busy}>
           Start camera
         </Button>
-        <Button type="primary" onClick={capture} disabled={!ready}>
+        <Button type="primary" onClick={capture} disabled={!ready || busy}>
           Capture photo
         </Button>
       </Space>

@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ConfigService } from '@nestjs/config';
@@ -28,18 +29,35 @@ const databaseCaFile = new URL(
 
 export function createDatabaseOptions(
   config: ConfigService,
-  runtime = false,
+  runtime: boolean | 'maintenance' = false,
 ): Extract<DataSourceOptions, { type: 'mysql' | 'mariadb' }> {
+  const host = config.getOrThrow<string>('MYSQL_HOST');
+  const verifyIdentity =
+    config.get('NODE_ENV') === 'production' ||
+    config.get('MYSQL_VERIFY_IDENTITY') === 'true';
+  if (verifyIdentity && isIP(host))
+    throw new Error('Use the DNS name on the MySQL certificate');
+  const credentials =
+    runtime === 'maintenance'
+      ? {
+          username: 'attendance_maintenance',
+          passwordName: 'ATTENDANCE_MAINTENANCE_PASSWORD',
+        }
+      : runtime
+        ? {
+            username: 'attendance_runtime',
+            passwordName: 'ATTENDANCE_RUNTIME_PASSWORD',
+          }
+        : {
+            username: config.getOrThrow<string>('ATTENDANCE_DB_USER'),
+            passwordName: 'ATTENDANCE_DB_PASSWORD',
+          };
   return {
     type: 'mysql',
-    host: config.getOrThrow<string>('MYSQL_HOST'),
+    host,
     port: Number(config.getOrThrow('MYSQL_PORT')),
-    username: runtime
-      ? 'attendance_runtime'
-      : config.getOrThrow<string>('ATTENDANCE_DB_USER'),
-    password: config.getOrThrow<string>(
-      runtime ? 'ATTENDANCE_RUNTIME_PASSWORD' : 'ATTENDANCE_DB_PASSWORD',
-    ),
+    username: credentials.username,
+    password: config.getOrThrow<string>(credentials.passwordName),
     database: config.getOrThrow<string>('ATTENDANCE_DB_NAME'),
     timezone: 'Z',
     dateStrings: ['DATE'],
@@ -68,7 +86,7 @@ export function createDatabaseOptions(
         'utf8',
       ),
       rejectUnauthorized: true,
-      verifyIdentity: false,
+      verifyIdentity,
     },
   };
 }

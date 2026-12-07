@@ -19,7 +19,7 @@ Foreign keys stay within each schema. Attendance uses unique keys for session/da
 
 ## Apply migrations
 
-Follow the [local setup](local-demo.md) for the database and CA. Each service uses the copied CA to verify MySQL. The local driver config skips database hostname matching. TypeORM schema synchronization is disabled.
+Follow the [local setup](local-demo.md) for the database and CA. Each service uses the copied CA to verify MySQL. Native development accepts the CA of the loopback MySQL instance. Compose and production require a DNS hostname matching the server certificate. Set `MYSQL_VERIFY_IDENTITY=true` to require it in another environment. TypeORM schema synchronization is disabled.
 
 On an existing installation, back up the database and pause Attendance writes before upgrading. Run the forward migrations, then reapply the Attendance writer grants so the runtime role can insert the location fields. Use the existing runtime password for the grant script.
 
@@ -38,4 +38,4 @@ Expect two applied migrations per schema. To check for drift, run the command be
 npm exec -w apps/attendance-service -- typeorm schema:log -d dist/database/data-source.js
 ```
 
-The Attendance CLI uses the schema account. The application uses `attendance_runtime`, with column-level permissions that reserve punch timestamps for MySQL and prevent edits or deletions to recorded facts. The [maintenance login](evidence.md#retention) handles expiry separately. Use `npm run test:schema -w apps/attendance-service` to exercise migration rollback and reapply on disposable data.
+In the full stack, each migration runs with its own schema owner. Workforce uses a separate DML login for HTTP traffic. The Attendance CLI uses the schema account. The application uses `attendance_runtime`, with column-level permissions that reserve punch timestamps for MySQL and prevent edits or deletions to recorded facts. The [maintenance login](evidence.md#retention) handles expiry separately. Use `npm run test:schema -w apps/attendance-service` to exercise migration rollback and reapply on disposable data.

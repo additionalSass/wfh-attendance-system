@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+dir=${WFH_STACK_DIR:-"$PWD/secrets/stack"}
+if [[ $dir != /* ]]; then echo 'WFH_STACK_DIR must be absolute' >&2; exit 1; fi
+envfile="$dir/stack.env"
+# Compose normally prefers exported variables to its env file. Keep native
+# development credentials and the shell's Compose project out of this stack.
+unset COMPOSE_PROJECT_NAME COMPOSE_PROFILES STACK_PROJECT STACK_UID STACK_GID BIND_IP SITE_HOST HTTP_PORT HTTPS_PORT EDGE_SUBNET
+unset MYSQL_ROOT_PASSWORD WORKFORCE_DB_PASSWORD WORKFORCE_RUNTIME_PASSWORD WORKFORCE_SERVICE_KEY ATTENDANCE_DB_PASSWORD
+unset ATTENDANCE_RUNTIME_PASSWORD ATTENDANCE_MAINTENANCE_PASSWORD EVIDENCE_WORKERS EVIDENCE_ACTIVE_KEY_ID RESEND_API_KEY RESET_EMAIL_FROM
+unset ATTENDANCE_GEOCODER_URL ATTENDANCE_GEOCODER_NAME ATTENDANCE_IP_GEOCODER_URL ATTENDANCE_IP_GEOCODER_NAME
+unset WORKFORCE_IMAGE ATTENDANCE_IMAGE GATEWAY_IMAGE WEB_IMAGE
+export STACK_DIR="$dir"
+compose=(docker compose --env-file "$envfile")
+# Release bundles carry the image tags of the containers verified by CI.
+if [[ -f release-images.env ]]; then compose+=(--env-file "$PWD/release-images.env"); fi
+compose+=(-f compose.stack.yaml)
+node_image=node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+helper=(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)")
+case ${1:-help} in
+  init)
+    if [[ $(id -u) == 0 ]]; then echo 'Initialize the stack as the unprivileged account that will own the keys and photos.' >&2; exit 1; fi
+    if [[ -e $dir || -L $dir ]]; then echo "An installation path already exists at $dir." >&2; exit 1; fi
+    docker image inspect "$node_image" >/dev/null 2>&1 || docker pull "$node_image"
+    umask 077
+    parent=$(dirname "$dir")
+    mkdir -p "$parent"
+    staging=$(mktemp -d "$parent/.wfh-init-XXXXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    printf '*\n' > "$staging/.gitignore"
+    mkdir -m 700 "$staging/evidence" "$staging/keys"
+    bash infrastructure/tls/create-local-certs.sh "$staging/tls" || {
+      echo 'Could not generate the service certificates. Check OpenSSL and disk space, then retry init.' >&2; exit 1
+    }
+    "${helper[@]}" -v "$PWD/apps/attendance-service/scripts/generate-evidence-key.mjs:/generate.mjs:ro" \
+      -v "$staging/keys:/keys" "$node_image" node /generate.mjs /keys evidence-01
+    project_suffix=$(openssl rand -hex 4)
+    service_key=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+    {
+      echo "STACK_PROJECT=wfh-stack-$project_suffix"
+      echo "STACK_UID=$(id -u)"
+      echo "STACK_GID=$(id -g)"
+      echo 'BIND_IP=127.0.0.1'
+      echo 'SITE_HOST=wfh.localhost'
+      echo 'HTTPS_PORT=8443'
+      echo 'HTTP_PORT=8080'
+      echo 'EDGE_SUBNET=172.29.246.0/28'
+      echo 'EVIDENCE_ACTIVE_KEY_ID=evidence-01'
+      for name in MYSQL_ROOT_PASSWORD WORKFORCE_DB_PASSWORD WORKFORCE_RUNTIME_PASSWORD ATTENDANCE_DB_PASSWORD ATTENDANCE_RUNTIME_PASSWORD ATTENDANCE_MAINTENANCE_PASSWORD; do
+        password=$(openssl rand -hex 24)
+        echo "$name=$password"
+      done
+      echo "WORKFORCE_SERVICE_KEY=$service_key"
+      echo 'RESEND_API_KEY='
+      echo 'RESET_EMAIL_FROM='
+    } > "$staging/stack.env"
+    mv -nT -- "$staging" "$dir"
+    [[ ! -d $staging ]] || { echo "Another initialization created $dir." >&2; exit 1; }
+    trap - EXIT
+    echo "Created $envfile. Keep this directory and the database backups together in your recovery plan."
+    ;;
+  up)
+    if [[ $# -gt 2 || (${2:-} != '' && ${2:-} != --no-build) ]]; then
+      echo 'Usage: stack up [--no-build]' >&2; exit 2
+    fi
+    [[ -f $envfile ]] || { echo "Missing $envfile. Run stack init for a new installation." >&2; exit 1; }
+    exec 9>"$dir/setup.lock"
+    flock -n 9 || { echo 'Another setup is running for this installation.' >&2; exit 1; }
+    export COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1}
+    apps=(workforce attendance gateway web)
+    if [[ ${2:-} == --no-build || -f release-images.env ]]; then
+      # Compose includes MySQL in the dependency list. A new target host
+      # obtains this upstream image by digest before the app goes offline.
+      mysql_image=$("${compose[@]}" config --images mysql)
+      docker image inspect "$mysql_image" >/dev/null 2>&1 || "${compose[@]}" pull mysql
+      docker image inspect "$node_image" >/dev/null 2>&1 || docker pull "$node_image"
+      images=$("${compose[@]}" config --images "${apps[@]}")
+      while IFS= read -r image; do
+        docker image inspect "$image" >/dev/null 2>&1 || {
+          echo "Missing local image $image. Pull or load the release images before deployment." >&2; exit 1
+        }
+      done <<< "$images"
+    else
+      "${compose[@]}" build "${apps[@]}"
+    fi
+    # An existing release must finish serving before its schema changes.
+    "${compose[@]}" stop web gateway workforce attendance
+    "${compose[@]}" up -d --wait --wait-timeout 180 mysql
+    for service in workforce attendance; do
+      "${compose[@]}" run -T --rm --no-deps --pull never "migrate-$service"
+    done
+    # MySQL expands its own password inside the container.
+    # shellcheck disable=SC2016
+    "${helper[@]}" -v "$envfile:/settings:ro" -v "$PWD/infrastructure:/infra:ro" \
+      "$node_image" node --env-file=/settings /infra/stack/grants.mjs | "${compose[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot attendance_db'
+    "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 240
+    ;;
+  compose)
+    shift
+    exec "${compose[@]}" "$@"
+    ;;
+  *)
+    echo 'Usage: infrastructure/stack/stack init | up [--no-build] | compose <arguments>' >&2
+    exit 2
+    ;;
+esac

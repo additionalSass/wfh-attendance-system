@@ -17,7 +17,7 @@ const options = {
   ssl: {
     ca: readFileSync(process.env.ATTENDANCE_DB_CA_FILE),
     rejectUnauthorized: true,
-    verifyIdentity: false,
+    verifyIdentity: true,
   },
 };
 const workforceDb = await mysql.createConnection({
@@ -132,6 +132,7 @@ try {
     ATTENDANCE_URL: `https://127.0.0.1:${attendancePort}`,
     PUBLIC_APP_ORIGIN: `http://127.0.0.1:${webPort}`,
     NODE_ENV: "test",
+    EVIDENCE_WORKERS: "1", // Browser workflows upload one photograph at a time.
     WORKFORCE_SERVICE_KEY: randomBytes(32).toString("base64url"),
     RESEND_API_KEY: "disposable-only-key",
     RESET_EMAIL_FROM: "test@example.test",
@@ -181,7 +182,6 @@ try {
     child.stdout.on("data", append);
     child.stderr.on("data", append);
   }
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   children.push(
     spawn(
       process.execPath,
@@ -228,8 +228,9 @@ try {
     await delay(200);
   }
   assert.ok(ready, "Disposable browser services did not become healthy");
-  const browser = spawn(npm, ["run", "test:browser", "-w", "apps/web"], {
-    cwd: root,
+  const cli = fileURLToPath(import.meta.resolve("@playwright/test/cli"));
+  const browser = spawn(process.execPath, [cli, "test"], {
+    cwd: root + "apps/web",
     env,
     stdio: "inherit",
     detached: true,

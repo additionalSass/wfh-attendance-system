@@ -1,0 +1,89 @@
+name: Prepare a release
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Install this release on the configured production host
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/verify.yml
+    with:
+      package_release: true
+  draft:
+    needs: verify
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Attach the tested images and checksum to a release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n "wfh-stack-$GITHUB_SHA" -D "$RUNNER_TEMP/delivery"
+          cd "$RUNNER_TEMP/delivery"
+          bundle="wfh-stack-$GITHUB_SHA-linux-amd64.tar.gz"
+          sha256sum -c "$bundle.sha256"
+          gh release create "assessment-${GITHUB_SHA:0:12}" "$bundle" "$bundle.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --generate-notes
+  deploy:
+    needs: draft
+    if: inputs.deploy
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency: wfh-production-deployment
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Install the verified release on the Docker host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_TARGET: ${{ vars.DEPLOY_TARGET }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+        run: |
+          set -euo pipefail
+          [[ $DEPLOY_TARGET =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          node -e 'const u=new URL(process.env.PUBLIC_ORIGIN); if(u.protocol!=="https:" || u.href!==u.origin+"/") process.exit(1)'
+          umask 077
+          cd "$RUNNER_TEMP"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > deploy-key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > known-hosts
+          unset DEPLOY_SSH_KEY
+          ssh_opts=(-i "$RUNNER_TEMP/deploy-key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/known-hosts")
+          bundle="wfh-stack-$GITHUB_SHA-linux-amd64.tar.gz"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n "wfh-stack-$GITHUB_SHA" -D delivery
+          cd delivery
+          sha256sum -c "$bundle.sha256"
+          stage="wfh-incoming-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          # The stage name consists of GitHub's numeric run identifiers.
+          # shellcheck disable=SC2029
+          ssh "${ssh_opts[@]}" "$DEPLOY_TARGET" "umask 077 && mkdir '$stage'"
+          cleanup() {
+            # shellcheck disable=SC2029
+            ssh "${ssh_opts[@]}" "$DEPLOY_TARGET" "rm -rf -- '$stage'"
+          }
+          trap cleanup EXIT
+          scp "${ssh_opts[@]}" "$bundle" "$bundle.sha256" "$GITHUB_WORKSPACE/infrastructure/stack/install-release" "$DEPLOY_TARGET:$stage/"
+          # Expand the validated filenames here and HOME on the target host.
+          # shellcheck disable=SC2029
+          ssh "${ssh_opts[@]}" "$DEPLOY_TARGET" "cd '$stage' && WFH_STACK_DIR=\$HOME/wfh-attendance/installation WFH_RELEASES_DIR=\$HOME/wfh-attendance/releases bash install-release '$bundle'"
+      - name: Check the public HTTPS origin
+        env:
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+        run: node infrastructure/stack/smoke.mjs "$PUBLIC_ORIGIN"

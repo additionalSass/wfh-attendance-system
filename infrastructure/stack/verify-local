@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Use only on the local assessment stack. This creates synthetic rows and restarts services.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+for arg do
+  case "$arg" in
+    --browser) ;;
+    --demo) [[ -t 1 ]] || { echo 'Run --demo in a private terminal.' >&2; exit 2; } ;;
+    *) echo 'Usage: verify-local [--browser] [--demo]' >&2; exit 2 ;;
+  esac
+done
+stack=infrastructure/stack/stack
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/ca.crt"; rmdir "$tmp"' EXIT
+"$stack" compose cp web:/data/caddy/pki/authorities/local/root.crt "$tmp/ca.crt" >/dev/null
+NODE_EXTRA_CA_CERTS="$tmp/ca.crt" node infrastructure/stack/verify-local.mjs "$@"

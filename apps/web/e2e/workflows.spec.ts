@@ -95,7 +95,14 @@ test("employee: actual manual CICO, exact retry, server receipts, refresh and ro
     page.getByRole("button", { name: "Capture photo" }),
   ).toBeEnabled();
   await page.getByRole("button", { name: "Capture photo" }).click();
+  const cameraReply = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/attendance/check-in",
+  );
   await page.getByRole("button", { name: "Submit clock in" }).click();
+  const rejected = await cameraReply;
+  expect(rejected.status()).toBe(400);
+  expect((await rejected.json()).code).toBe("NO_FACE_DETECTED");
   await expect(page.getByText(/No face was detected/).last()).toBeVisible();
   console.log("PHASE7_BROWSER_STAGE select-manual");
   await page.getByText("Manual upload", { exact: true }).click();
@@ -273,7 +280,13 @@ test("HR: monitoring filters, protected photograph, immutable approval/rejection
     .click();
   await expect(schedules.getByText(/P7WEB · v1/)).toBeVisible();
   await page.getByRole("button", { name: "Deactivate account" }).click();
+  const statusReply = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      /\/api\/employees\/\d+$/.test(new URL(response.url()).pathname),
+  );
   await page.getByRole("button", { name: "Confirm account change" }).click();
+  expect((await statusReply).status()).toBe(200);
   await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Activate account" }).click();
   await page.getByRole("button", { name: "Confirm account change" }).click();
