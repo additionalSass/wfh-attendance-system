@@ -8,6 +8,7 @@ import { AttendanceSession } from '../src/database/entities/schedule.entity.js';
 const server = process.env.ATTENDANCE_SCHEMA_TEST_SERVER;
 const migration = 'AttendanceFoundation1796428802000';
 const locationMigration = 'AddAttendanceLocation1796428803000';
+const timezoneMigration = 'AddAssignmentTimezones1796428804000';
 // Synthetic metadata only. Instants with six fractional digits stay in SQL form.
 const policy = {
   id: 1,
@@ -106,9 +107,11 @@ describe.skipIf(!server)(
       expect((await db.runMigrations()).map((m) => m.name)).toEqual([
         migration,
         locationMigration,
+        timezoneMigration,
       ]);
       expect(await db.runMigrations()).toEqual([]);
       // Exercise an upgrade from the actual old schema with a retained event/receipt.
+      await db.undoLastMigration();
       await db.undoLastMigration();
       await db.query(
         "INSERT INTO shift_policy_versions VALUES (901,'LEGACY',1,'08:00','17:00',0,5)",
@@ -128,7 +131,16 @@ describe.skipIf(!server)(
       );
       expect((await db.runMigrations()).map((m) => m.name)).toEqual([
         locationMigration,
+        timezoneMigration,
       ]);
+      expect(
+        await db.query('SELECT * FROM shift_assignment_timezones'),
+      ).toEqual([]);
+      expect(
+        await db.query(
+          'SELECT work_timezone FROM attendance_sessions WHERE id=901',
+        ),
+      ).toEqual([{ work_timezone: 'Asia/Jakarta' }]);
       expect(
         await db.query(
           "SELECT location_status,geocode_status,DATE_FORMAT(submitted_at,'%f') micros FROM attendance_events WHERE id=901",
@@ -148,6 +160,7 @@ describe.skipIf(!server)(
         )[0].payload_fingerprint,
       ).toEqual(receipt.payload_fingerprint);
       await db.undoLastMigration();
+      await db.undoLastMigration();
       expect(
         (await db.query('SELECT id FROM attendance_events WHERE id=901'))[0].id,
       ).toBe(901);
@@ -159,6 +172,7 @@ describe.skipIf(!server)(
       expect((await db.runMigrations()).map((m) => m.name)).toEqual([
         migration,
         locationMigration,
+        timezoneMigration,
       ]);
     }, 60_000);
     afterAll(async () => {
@@ -180,13 +194,14 @@ describe.skipIf(!server)(
     });
 
     it('matches the registered entities after up/down/up', async () => {
-      expect(db.entityMetadatas).toHaveLength(8);
+      expect(db.entityMetadatas).toHaveLength(9);
       expect((await db.driver.createSchemaBuilder().log()).upQueries).toEqual(
         [],
       );
       expect(await tx.query('SELECT name FROM migrations')).toEqual([
         { name: migration },
         { name: locationMigration },
+        { name: timezoneMigration },
       ]);
     });
 

@@ -9,6 +9,7 @@ import {
   fields,
   integer,
   invalid,
+  zones,
 } from './input.js';
 
 export type Source = 'CAMERA' | 'MANUAL';
@@ -84,7 +85,9 @@ export function punchInput(
 ) {
   const q = fields(
     value,
-    operation === 'CHECK_IN' ? ['source', 'workDate'] : ['source', 'sessionId'],
+    operation === 'CHECK_IN'
+      ? ['source', 'workDate', 'expectedWorkTimezone']
+      : ['source', 'sessionId'],
   );
   const source = choice(q.source, 'source', ['CAMERA', 'MANUAL'] as const);
   if (
@@ -94,6 +97,10 @@ export function punchInput(
   )
     invalid('photo bytes');
   const workDate = q.workDate === undefined ? undefined : day(q.workDate);
+  const expectedWorkTimezone =
+    q.expectedWorkTimezone === undefined
+      ? undefined
+      : choice(q.expectedWorkTimezone, 'expectedWorkTimezone', zones);
   const sessionId =
     operation === 'CHECK_OUT' ? integer(q.sessionId, 'sessionId') : undefined;
   const digest = sha256(bytes);
@@ -104,6 +111,7 @@ export function punchInput(
     bytes,
     digest,
     workDate,
+    expectedWorkTimezone,
     sessionId,
     hash: fingerprint(operation, [
       workDate ?? sessionId ?? null,
@@ -111,6 +119,7 @@ export function punchInput(
       digest.toString('hex'),
       // Preserve existing receipts when the old client omitted location.
       ...(location.status === 'NOT_PROVIDED' ? [] : [JSON.stringify(location)]),
+      ...(expectedWorkTimezone ? [expectedWorkTimezone] : []),
     ]),
   };
 }

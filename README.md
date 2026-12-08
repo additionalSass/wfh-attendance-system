@@ -4,6 +4,8 @@ A full-stack, microservices-based application developed as part of the Software 
 
 Employees can sign in, check their shift, and clock in or out with a live webcam photo or a manual upload. MySQL records the official time. The app supports Indonesian WIB, WITA, and WIT, including overnight shifts.
 
+If an employee works from another province, HR can set the WFH timezone for the affected work dates from the employee’s schedule. The standard shift shows 08:00–17:00 in that timezone. Previously recorded sessions and their check-outs keep the timezone saved at check-in.
+
 HR admins create and manage employee accounts, assign shifts, and filter attendance by date, employee, department, and status. They can view protected photos and review manual submissions. Attendance times stay read-only.
 
 The React app uses a NestJS gateway. Two NestJS services each own a MySQL schema managed with TypeORM migrations. Workforce handles accounts and sessions. Attendance handles shifts, punches, and photo storage. Each stored photo uses a fresh ML-KEM-768 shared secret, HKDF-SHA-384, and AES-256-GCM.
@@ -58,7 +60,7 @@ For a synthetic walkthrough on a dedicated local assessment stack, run the follo
 infrastructure/stack/verify-local --demo
 ```
 
-[Container setup, first-admin commands, HTTPS, recovery and release](docs/deployment.md) · [Native development with MySQL in Docker](docs/local-demo.md) · [Assessment results and delivery checklist](docs/readiness.md)
+[Container setup, first-admin commands, HTTPS, recovery and release](docs/deployment.md) · [Native development with MySQL in Docker](docs/local-demo.md)
 
 ## How the system fits together
 

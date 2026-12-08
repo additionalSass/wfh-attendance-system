@@ -1,6 +1,6 @@
 import { captureLocation } from "./location";
 import { api } from "./api/client";
-import type { Receipt, Evidence } from "./api/contracts";
+import type { Receipt, Evidence, Zone } from "./api/contracts";
 export { api, ApiError } from "./api/client";
 export type PunchRequest = {
   path: string;
@@ -19,7 +19,7 @@ export function validatePhoto(photo: Blob) {
 export async function preparePunch(
   operation: "check-in" | "check-out",
   photo: Blob,
-  target: { workDate?: string; sessionId?: number },
+  target: { workDate?: string; sessionId?: number; workTimezone?: Zone },
   source: Evidence["source"] = "MANUAL",
 ): Promise<PunchRequest> {
   validatePhoto(photo);
@@ -31,10 +31,13 @@ export async function preparePunch(
       "Select the original clock-in session to record clock-out.",
     );
   const query = new URLSearchParams({ source });
-  if (operation === "check-in" && target.workDate)
-    query.set("workDate", target.workDate);
-  if (operation === "check-out")
+  if (operation === "check-in") {
+    if (target.workDate) query.set("workDate", target.workDate);
+    if (target.workTimezone)
+      query.set("expectedWorkTimezone", target.workTimezone);
+  } else {
     query.set("sessionId", String(target.sessionId));
+  }
   return {
     path: `attendance/${operation}?${query}`,
     key: crypto.randomUUID(),

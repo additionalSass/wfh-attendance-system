@@ -22,48 +22,123 @@ export async function dbNow(db: QueryRunner) {
   return (await db.query(`SELECT ${utc('UTC_TIMESTAMP(6)')} AS instant`))[0]
     .instant as string;
 }
-interface Assignment {
-  assignmentId: number;
-  employeeId: number;
-  policyVersionId: number;
+interface TimezonePeriod {
   workTimezone: Zone;
   effectiveFrom: string;
   effectiveUntil: string | null;
+}
+interface Assignment extends TimezonePeriod {
+  assignmentId: number;
+  employeeId: number;
+  policyVersionId: number;
   localStart: string;
   localEnd: string;
   endDayOffset: number;
   graceMinutes: number;
 }
+export interface AssignmentTimezone extends TimezonePeriod {
+  id: number;
+  assignmentId: number;
+}
 const assignmentSelect = `SELECT a.id assignmentId, a.employee_id employeeId, p.id policyVersionId,
   a.effective_from effectiveFrom, a.effective_until effectiveUntil, a.work_timezone workTimezone,
   p.local_start localStart, p.local_end localEnd, p.end_day_offset endDayOffset, p.grace_minutes graceMinutes
   FROM shift_assignments a JOIN shift_policy_versions p ON p.id=a.policy_version_id`;
+const timezoneSelect = `SELECT t.id, t.assignment_id assignmentId, t.work_timezone workTimezone,
+  t.effective_from effectiveFrom, t.effective_until effectiveUntil FROM shift_assignment_timezones t`;
 
-export function occurrences(assignments: Assignment[], now: string) {
-  const instant = Temporal.Instant.from(now);
-  return assignments.flatMap((a) => {
-    const today = instant.toZonedDateTimeISO(a.workTimezone).toPlainDate();
-    return [today.subtract({ days: 1 }), today].flatMap((date) => {
-      const workDate = date.toString();
-      if (
-        workDate < a.effectiveFrom ||
-        (a.effectiveUntil && workDate >= a.effectiveUntil)
+async function protectTimezoneDates(
+  tx: QueryRunner,
+  employeeId: number,
+  from: string,
+  until: string | null,
+  baseZone: Zone,
+  overrideZone: Zone,
+) {
+  const now = Temporal.Instant.from(await dbNow(tx));
+  if (
+    [baseZone, overrideZone].some(
+      (zone) => from < now.toZonedDateTimeISO(zone).toPlainDate().toString(),
+    )
+  )
+    conflict(
+      'PAST_TIMEZONE_CHANGE',
+      'A timezone change cannot start on a past work date',
+    );
+  if (
+    (
+      await tx.query(
+        `SELECT id FROM attendance_sessions WHERE employee_id=? AND work_date>=?
+    AND (? IS NULL OR work_date < ?) LIMIT 1`,
+        [employeeId, from, until, until],
       )
-        return [];
+    ).length
+  )
+    conflict(
+      'HISTORICAL_SESSION',
+      'A timezone change would affect recorded attendance',
+    );
+}
+
+function covers(period: TimezonePeriod, date: string) {
+  return (
+    date >= period.effectiveFrom &&
+    (!period.effectiveUntil || date < period.effectiveUntil)
+  );
+}
+
+export function occurrences(
+  assignments: Assignment[],
+  now: string,
+  timezones: AssignmentTimezone[] = [],
+) {
+  const instant = Temporal.Instant.from(now);
+  const localDates = new Map(
+    zones.map((zone) => {
+      const today = instant.toZonedDateTimeISO(zone).toPlainDate();
+      return [
+        zone,
+        {
+          today: today.toString(),
+          yesterday: today.subtract({ days: 1 }).toString(),
+        },
+      ];
+    }),
+  );
+  const workDates = [
+    ...new Set(
+      [...localDates.values()].flatMap(({ today, yesterday }) => [
+        yesterday,
+        today,
+      ]),
+    ),
+  ].sort();
+  return assignments.flatMap((a) => {
+    const periods = timezones.filter(
+      (period) => period.assignmentId === a.assignmentId,
+    );
+    return workDates.flatMap((workDate) => {
+      if (!covers(a, workDate)) return [];
+      const workTimezone =
+        periods.find((period) => covers(period, workDate))?.workTimezone ??
+        a.workTimezone;
+      const { today, yesterday } = localDates.get(workTimezone)!;
+      if (workDate !== today && workDate !== yesterday) return [];
+      const date = Temporal.PlainDate.from(workDate);
       const at = (d: Temporal.PlainDate, time: string) =>
         d
           .toPlainDateTime(time)
-          .toZonedDateTime(a.workTimezone)
+          .toZonedDateTime(workTimezone)
           .toInstant()
           .toString({ fractionalSecondDigits: 6 });
       const plannedStartUtc = at(date, a.localStart);
       const plannedEndUtc = at(date.add({ days: a.endDayOffset }), a.localEnd);
-      if (!date.equals(today) && now >= plannedEndUtc) return [];
+      if (workDate === yesterday && now >= plannedEndUtc) return [];
       return [
         {
           assignmentId: a.assignmentId,
           policyVersionId: a.policyVersionId,
-          workTimezone: a.workTimezone,
+          workTimezone,
           graceMinutes: a.graceMinutes,
           workDate,
           plannedStartUtc,
@@ -87,12 +162,21 @@ export async function currentOccurrences(
     AND (a.effective_until IS NULL OR a.effective_until > DATE_SUB(?,INTERVAL 1 DAY))`,
     [employeeId, date, date],
   );
-  return occurrences(rows, now);
+  if (!rows.length) return [];
+  const timezones: AssignmentTimezone[] = await db.query(
+    timezoneSelect +
+      ` JOIN shift_assignments a ON a.id=t.assignment_id
+    WHERE a.employee_id=? AND t.effective_from <= DATE_ADD(?,INTERVAL 1 DAY)
+    AND (t.effective_until IS NULL OR t.effective_until > DATE_SUB(?,INTERVAL 1 DAY))`,
+    [employeeId, date, date],
+  );
+  return occurrences(rows, now, timezones);
 }
 export function resolvePunch(
   options: ReturnType<typeof occurrences>,
   now: string,
   requested?: string,
+  expectedWorkTimezone?: Zone,
 ) {
   const open = options.filter(
     (o) => now < o.plannedEndUtc && (!requested || o.workDate === requested),
@@ -101,6 +185,11 @@ export function resolvePunch(
     conflict('AMBIGUOUS_SHIFT', 'Specify the intended local workDate');
   if (!open.length)
     conflict('NO_OPEN_SHIFT', 'No assigned shift is open for this work date');
+  if (expectedWorkTimezone && open[0].workTimezone !== expectedWorkTimezone)
+    conflict(
+      'SHIFT_CHANGED',
+      'The work timezone changed. Refresh the schedule',
+    );
   return open[0];
 }
 
@@ -181,14 +270,10 @@ export class Scheduling {
       'effectiveUntil',
     );
     return transaction(this.db, employeeId, async (tx) => {
-      const [row] = await tx.query(
-        'SELECT * FROM shift_assignments WHERE id=? AND employee_id=? FOR UPDATE',
-        [id, employeeId],
-      );
-      if (!row) missing();
+      const row = await this.assignment(tx, employeeId, id);
       if (
-        until <= row.effective_from ||
-        (row.effective_until && until >= row.effective_until)
+        until <= row.effectiveFrom ||
+        (row.effectiveUntil && until >= row.effectiveUntil)
       )
         conflict(
           'INVALID_CLOSURE',
@@ -207,7 +292,7 @@ export class Scheduling {
           'Closure would exclude a recorded session',
         );
       const boundary = Temporal.PlainDate.from(until)
-        .toZonedDateTime(row.work_timezone)
+        .toZonedDateTime(row.workTimezone)
         .toInstant()
         .toString()
         .slice(0, -1);
@@ -220,7 +305,139 @@ export class Scheduling {
           'INVALID_CLOSURE',
           'Closure must start at a future local date',
         );
+      await tx.query(
+        'DELETE FROM shift_assignment_timezones WHERE assignment_id=? AND effective_from>=?',
+        [id, until],
+      );
+      await tx.query(
+        `UPDATE shift_assignment_timezones SET effective_until=? WHERE assignment_id=?
+        AND (effective_until IS NULL OR effective_until>?)`,
+        [until, id, until],
+      );
       return { id, effectiveUntil: until };
+    });
+  }
+  private async assignment(tx: QueryRunner, employeeId: number, id: number) {
+    const [row] = (await tx.query(
+      assignmentSelect + ' WHERE a.id=? AND a.employee_id=?',
+      [id, employeeId],
+    )) as Assignment[];
+    return row ?? missing();
+  }
+  async timezones(employeeId: number, id: number, value: unknown) {
+    const { afterId, limit } = pageInput(fields(value, ['afterId', 'limit']));
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      const tx = manager.queryRunner!;
+      await this.assignment(tx, employeeId, id);
+      return page<AssignmentTimezone>(
+        await tx.query(
+          timezoneSelect +
+            ' WHERE t.assignment_id=? AND t.id>? ORDER BY t.id LIMIT ?',
+          [id, afterId, limit + 1],
+        ),
+        limit,
+      );
+    });
+  }
+  async setTimezone(employeeId: number, id: number, value: unknown) {
+    const b = fields(value, [
+      'workTimezone',
+      'effectiveFrom',
+      'effectiveUntil',
+    ]);
+    const zone = choice(b.workTimezone, 'workTimezone', zones);
+    const from = day(b.effectiveFrom, 'effectiveFrom');
+    const until =
+      b.effectiveUntil == null ? null : day(b.effectiveUntil, 'effectiveUntil');
+    if (until && until <= from) invalid('timezone period');
+    return transaction(this.db, employeeId, async (tx) => {
+      const assignment = await this.assignment(tx, employeeId, id);
+      if (
+        !covers(assignment, from) ||
+        (assignment.effectiveUntil &&
+          (!until || until > assignment.effectiveUntil))
+      )
+        conflict(
+          'TIMEZONE_OUTSIDE_ASSIGNMENT',
+          'The timezone period must fit inside this assignment',
+        );
+      const [overlap] = (await tx.query(
+        timezoneSelect +
+          ` WHERE t.assignment_id=? AND (? IS NULL OR t.effective_from<?)
+        AND (t.effective_until IS NULL OR t.effective_until>?) LIMIT 1`,
+        [id, until, until, from],
+      )) as AssignmentTimezone[];
+      if (overlap) {
+        if (
+          overlap.workTimezone === zone &&
+          overlap.effectiveFrom === from &&
+          overlap.effectiveUntil === until
+        )
+          return { id: overlap.id };
+        conflict('TIMEZONE_OVERLAP', 'Work timezone periods cannot overlap');
+      }
+      await protectTimezoneDates(
+        tx,
+        employeeId,
+        from,
+        until,
+        assignment.workTimezone,
+        zone,
+      );
+      const result = await tx.query(
+        `INSERT INTO shift_assignment_timezones (assignment_id,work_timezone,effective_from,effective_until)
+        VALUES (?,?,?,?)`,
+        [id, zone, from, until],
+      );
+      return { id: result.insertId as number };
+    });
+  }
+  async closeTimezone(
+    employeeId: number,
+    id: number,
+    timezoneId: number,
+    value: unknown,
+  ) {
+    const until = day(
+      fields(value, ['effectiveUntil']).effectiveUntil,
+      'effectiveUntil',
+    );
+    return transaction(this.db, employeeId, async (tx) => {
+      const assignment = await this.assignment(tx, employeeId, id);
+      const [period] = (await tx.query(
+        timezoneSelect + ' WHERE t.assignment_id=? AND t.id=?',
+        [id, timezoneId],
+      )) as AssignmentTimezone[];
+      if (!period) missing();
+      if (
+        until < period.effectiveFrom ||
+        (period.effectiveUntil && until > period.effectiveUntil)
+      )
+        conflict(
+          'INVALID_TIMEZONE_END',
+          'The end date must shorten or cancel the timezone period',
+        );
+      if (until === period.effectiveUntil)
+        return { id: timezoneId, effectiveUntil: until };
+      await protectTimezoneDates(
+        tx,
+        employeeId,
+        until,
+        period.effectiveUntil,
+        assignment.workTimezone,
+        period.workTimezone,
+      );
+      if (until === period.effectiveFrom) {
+        await tx.query('DELETE FROM shift_assignment_timezones WHERE id=?', [
+          timezoneId,
+        ]);
+      } else {
+        await tx.query(
+          'UPDATE shift_assignment_timezones SET effective_until=? WHERE id=?',
+          [until, timezoneId],
+        );
+      }
+      return { id: timezoneId, effectiveUntil: until };
     });
   }
   async policies(value: unknown) {

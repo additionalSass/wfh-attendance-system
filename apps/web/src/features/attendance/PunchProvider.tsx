@@ -111,7 +111,16 @@ export function PunchProvider({ children }: { children: React.ReactNode }) {
       ) {
         setPending({ ...intent, terminal: true });
         await reconcile(intent);
-      } else setPending(null);
+      } else {
+        setPending(null);
+        if (
+          e instanceof ApiError &&
+          ["SHIFT_CHANGED", "NO_OPEN_SHIFT"].includes(e.code ?? "")
+        )
+          await query.invalidateQueries({
+            queryKey: ["attendance", "current"],
+          });
+      }
       return false;
     }
   }
@@ -131,7 +140,11 @@ export function PunchProvider({ children }: { children: React.ReactNode }) {
       const request = await preparePunch(
         operation,
         photo,
-        { workDate: shift.workDate, sessionId: shift.id ?? undefined },
+        {
+          workDate: shift.workDate,
+          sessionId: shift.id ?? undefined,
+          workTimezone: shift.workTimezone,
+        },
         source,
       );
       if (!mounted.current) return false;

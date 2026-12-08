@@ -102,3 +102,10 @@ Check `curl --fail http://127.0.0.1:3000/health`. Open [http://127.0.0.1:5173](h
 4. Back in HR, use **Attendance monitoring** to filter for the employee and open the session. View the protected photo. If you used a manual upload, try approving or rejecting it with a reason.
 
 If sign-in writes return 403, check the exact browser origin. For database startup errors, check the MySQL CA, credentials, migrations, and runtime grants. For missing reset mail, check the verified sender and provider credentials. Stop the apps with Ctrl+C and run `docker compose down` to stop MySQL while keeping its volume.
+
+## Try a WFH timezone change
+
+1. In HR, open an employee with an active schedule. For a standard WFH day, publish and assign the 08:00–17:00 policy and set the grace minutes your organization uses.
+2. Open **Work timezones** on that assignment. For a temporary move from Jakarta to Makassar, choose **WITA**, the first work date at the new location, and the first date on which the base timezone should apply again. For a one-day move, use the following day as the exclusive end. HR can set today’s timezone before the employee records check-in, provided the work date has not already passed in either zone.
+3. Refresh **My attendance** as the employee. Verify that the shift shows 08:00–17:00 WITA. Check in before the scheduled end, then check out from the same session. With a five-minute grace period, check-in after 08:05 WITA is marked late. An overnight policy keeps the start date and timezone after midnight.
+4. To correct an unused period, choose **End or cancel period**. Enter the first date that should use the base timezone. To cancel the whole period, enter its first date. A date with recorded attendance is protected from changes to its timezone.

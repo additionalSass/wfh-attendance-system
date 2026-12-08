@@ -119,3 +119,7 @@ export interface Assignment extends Omit<Policy, "code" | "version" | "id"> {
   effectiveFrom: string;
   effectiveUntil: string | null;
 }
+export type AssignmentTimezone = Pick<
+  Assignment,
+  "id" | "assignmentId" | "workTimezone" | "effectiveFrom" | "effectiveUntil"
+>;

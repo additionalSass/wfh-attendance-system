@@ -100,6 +100,8 @@ export function errorText(error: unknown): string {
     PUNCH_EXISTS:
       "This attendance event is already recorded. Check history before continuing.",
     CHECK_IN_REQUIRED: "This session has no clock-in event.",
+    CLOCK_ORDER:
+      "The server clock is behind the recorded clock-in. Wait briefly and retry clock-out.",
     KEY_CONFLICT:
       "The request key was used with different data. Inspect attendance history.",
     RECEIPT_EXPIRED:
@@ -116,7 +118,15 @@ export function errorText(error: unknown): string {
     ASSIGNMENT_OVERLAP: "Assignment dates overlap another schedule.",
     INVALID_CLOSURE:
       "The end date must shorten the assignment on a future local date.",
-    HISTORICAL_SESSION: "This change would exclude recorded attendance.",
+    HISTORICAL_SESSION: "This change would affect recorded attendance.",
+    TIMEZONE_OVERLAP:
+      "Work timezone periods cannot overlap. End the existing period first.",
+    TIMEZONE_OUTSIDE_ASSIGNMENT:
+      "The timezone period must fit within the assignment dates.",
+    PAST_TIMEZONE_CHANGE:
+      "Choose a work date that has not passed in either timezone.",
+    INVALID_TIMEZONE_END:
+      "Select an earlier end date, or the start date to cancel the whole period.",
     INACTIVE_EMPLOYEE: "The employee account is inactive.",
     SHIFT_CHANGED: "The shift changed during processing. Refresh the schedule.",
   };

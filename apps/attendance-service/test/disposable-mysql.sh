@@ -79,6 +79,9 @@ START TRANSACTION;
 INSERT INTO shift_policy_versions VALUES (10,'NORMAL',1,'08:00','17:00',0,5);
 INSERT INTO shift_assignments VALUES (10,1,10,'Asia/Jakarta','2024-01-01',NULL);
 UPDATE shift_assignments SET effective_until='2024-03-01' WHERE id=10;
+INSERT INTO shift_assignment_timezones VALUES (10,10,'Asia/Makassar','2024-02-01','2024-03-01');
+UPDATE shift_assignment_timezones SET effective_until='2024-02-15' WHERE id=10;
+DELETE FROM shift_assignment_timezones WHERE id=10;
 INSERT INTO attendance_sessions VALUES
   (10,10,1,10,'2024-02-29',1,'Asia/Jakarta',5,'2024-02-29 01:00','2024-02-29 10:00');
 INSERT INTO attendance_events (session_id,event_type) VALUES (10,'CHECK_IN');
@@ -101,6 +104,7 @@ denied() {
   fi
 }
 denied 'UPDATE shift_policy_versions SET grace_minutes=0'
+denied "UPDATE shift_assignment_timezones SET work_timezone='Asia/Jayapura'"
 denied "UPDATE attendance_events SET event_type='CHECK_OUT'"
 denied "INSERT INTO attendance_events (session_id,event_type,submitted_at) VALUES (1,'CHECK_IN',NOW())"
 denied 'UPDATE attendance_sessions SET department_id=1'

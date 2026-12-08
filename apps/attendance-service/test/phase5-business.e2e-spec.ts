@@ -81,6 +81,179 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
         });
       }
     });
+    it('uses same-day WITA and future WIT for an 08:00–17:00 assignment and freezes recorded sessions', async () => {
+      const actor = employee(710);
+      const dayPolicy = await schedule.publish({
+        ...allDay,
+        code: 'LOCAL-WFH',
+        localStart: '08:00:00',
+        localEnd: '17:00:00',
+        endDayOffset: 0,
+      });
+      const { id } = await schedule.assign(actor.id, 'Asia/Jakarta', {
+        policyVersionId: dayPolicy.id,
+        effectiveFrom: '2024-02-01',
+      });
+      const datedSchedule = new Scheduling(clock);
+      const current = new AttendanceReads(clock);
+      await setClock('2024-02-29T00:05:00.000000Z');
+      const wita = {
+        workTimezone: 'Asia/Makassar',
+        effectiveFrom: '2024-02-29',
+        effectiveUntil: '2024-03-01',
+      };
+      const wit = {
+        workTimezone: 'Asia/Jayapura',
+        effectiveFrom: '2024-03-01',
+        effectiveUntil: '2024-03-02',
+      };
+      await expect(
+        datedSchedule.setTimezone(actor.id + 1, id, wita),
+      ).rejects.toThrow(/not found/);
+      const first = await datedSchedule.setTimezone(actor.id, id, wita);
+      expect(await datedSchedule.setTimezone(actor.id, id, wita)).toEqual(
+        first,
+      );
+      await expect(
+        datedSchedule.setTimezone(actor.id, id, {
+          ...wita,
+          workTimezone: 'Asia/Jayapura',
+        }),
+      ).rejects.toThrow(/overlap/);
+      const future = await datedSchedule.setTimezone(actor.id, id, wit);
+      expect(
+        (await datedSchedule.timezones(actor.id, id, {})).items,
+      ).toMatchObject([wita, wit]);
+      expect((await current.current(actor)).shifts).toMatchObject([
+        {
+          workDate: '2024-02-29',
+          workTimezone: 'Asia/Makassar',
+          plannedStartUtc: '2024-02-29T00:00:00.000000Z',
+          plannedEndUtc: '2024-02-29T09:00:00.000000Z',
+        },
+      ]);
+      const checkIn = {
+        ...q,
+        workDate: '2024-02-29',
+        expectedWorkTimezone: 'Asia/Makassar',
+      };
+      await expect(
+        timed.punch(
+          actor,
+          'CHECK_IN',
+          'stale',
+          { ...checkIn, expectedWorkTimezone: 'Asia/Jakarta' },
+          bytes,
+        ),
+      ).rejects.toThrow(/timezone changed/);
+      const results = await Promise.all([
+        timed.punch(actor, 'CHECK_IN', 'wita', checkIn, bytes),
+        timed.punch(actor, 'CHECK_IN', 'wita', checkIn, bytes),
+      ]);
+      const [arrival] = results;
+      expect(results).toEqual([arrival, arrival]);
+      await expect(
+        datedSchedule.closeTimezone(actor.id, id, first.id, {
+          effectiveUntil: '2024-02-29',
+        }),
+      ).rejects.toThrow(/recorded attendance/);
+      await setClock('2024-02-29T09:00:00.000000Z');
+      await timed.punch(
+        actor,
+        'CHECK_OUT',
+        'wita-out',
+        { ...q, sessionId: arrival.sessionId },
+        bytes,
+      );
+      expect(await read.detail(actor, false, arrival.sessionId)).toMatchObject({
+        status: 'COMPLETED',
+        punctuality: 'ON_TIME',
+        workTimezone: 'Asia/Makassar',
+        checkedOutAt: '2024-02-29T09:00:00.000000Z',
+      });
+      await setClock('2024-02-29T23:05:00.000001Z');
+      const next = await timed.punch(
+        actor,
+        'CHECK_IN',
+        'wit',
+        { ...q, workDate: '2024-03-01', expectedWorkTimezone: 'Asia/Jayapura' },
+        bytes,
+      );
+      expect(await read.detail(actor, false, next.sessionId)).toMatchObject({
+        workTimezone: 'Asia/Jayapura',
+        punctuality: 'LATE',
+      });
+      await setClock('2024-03-01T17:00:00.000000Z');
+      expect((await current.current(actor)).shifts).toMatchObject([
+        { workDate: '2024-03-02', workTimezone: 'Asia/Jakarta' },
+      ]);
+      await expect(
+        datedSchedule.closeTimezone(actor.id, id, future.id, {
+          effectiveUntil: '2024-03-01',
+        }),
+      ).rejects.toThrow(/past work date/);
+      const later = await datedSchedule.setTimezone(actor.id, id, {
+        ...wita,
+        effectiveFrom: '2024-03-03',
+        effectiveUntil: '2024-03-05',
+      });
+      const excluded = await datedSchedule.setTimezone(actor.id, id, {
+        ...wit,
+        effectiveFrom: '2024-03-05',
+        effectiveUntil: null,
+      });
+      await datedSchedule.close(actor.id, id, { effectiveUntil: '2024-03-04' });
+      const periods = (await datedSchedule.timezones(actor.id, id, {})).items;
+      expect(
+        periods.find((period) => period.id === later.id)?.effectiveUntil,
+      ).toBe('2024-03-04');
+      expect(periods.some((period) => period.id === excluded.id)).toBe(false);
+    });
+    it('clocks out an overnight shift in its original timezone after a temporary period ends', async () => {
+      const actor = employee(711);
+      const { id } = await schedule.assign(actor.id, 'Asia/Jakarta', {
+        policyVersionId: night,
+        effectiveFrom: '2024-02-01',
+      });
+      const datedSchedule = new Scheduling(clock);
+      await setClock('2024-02-29T13:05:00.000000Z');
+      const period = await datedSchedule.setTimezone(actor.id, id, {
+        workTimezone: 'Asia/Jayapura',
+        effectiveFrom: '2024-02-29',
+      });
+      await datedSchedule.closeTimezone(actor.id, id, period.id, {
+        effectiveUntil: '2024-03-01',
+      });
+      const arrival = await timed.punch(
+        actor,
+        'CHECK_IN',
+        'night-travel',
+        { ...q, workDate: '2024-02-29' },
+        bytes,
+      );
+      const checkout = { ...q, sessionId: arrival.sessionId };
+      await setClock('2024-02-29T13:04:59.000000Z');
+      await expect(
+        timed.punch(actor, 'CHECK_OUT', 'night-travel-out', checkout, bytes),
+      ).rejects.toThrow(/precedes check-in/);
+      await setClock('2024-02-29T21:00:00.000000Z');
+      const departure = await timed.punch(
+        actor,
+        'CHECK_OUT',
+        'night-travel-out',
+        checkout,
+        bytes,
+      );
+      expect(departure.sessionId).toBe(arrival.sessionId);
+      expect(
+        await read.detail(actor, false, departure.sessionId),
+      ).toMatchObject({
+        status: 'COMPLETED',
+        workDate: '2024-02-29',
+        workTimezone: 'Asia/Jayapura',
+        plannedEndUtc: departure.submittedAt,
+      });
+    });
     it('pairs leap-night punches, applies the exact grace boundary, and replays immutable results after rejection', async () => {
       const actor = employee(101);
       await assign(actor.id, night);

@@ -6,7 +6,13 @@ import { CameraCapture } from "./CameraCapture";
 import { ManualEvidenceUpload, PhotoPreview } from "./PhotoPreview";
 import { usePunch } from "./PunchProvider";
 import { AttendanceReceipt } from "./components";
-export function AttendanceAction({ shift }: { shift: Shift }) {
+export function AttendanceAction({
+  shift,
+  checkInClosed = false,
+}: {
+  shift: Shift;
+  checkInClosed?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [receiptAtOpen, setReceiptAtOpen] = useState<number | null>(null);
   const [source, setSource] = useState<Evidence["source"]>("CAMERA");
@@ -25,7 +31,12 @@ export function AttendanceAction({ shift }: { shift: Shift }) {
       <Button
         type="primary"
         size="large"
-        disabled={shift.status === "COMPLETED" || !!punch.pending || punch.busy}
+        disabled={
+          checkInClosed ||
+          shift.status === "COMPLETED" ||
+          !!punch.pending ||
+          punch.busy
+        }
         onClick={() => {
           setPhoto(null);
           setReceiptAtOpen(punch.receipt?.eventId ?? null);
@@ -35,8 +46,9 @@ export function AttendanceAction({ shift }: { shift: Shift }) {
         {label}
       </Button>
       <p className="muted">
-        The server verifies availability and assigns the recorded time. Pending
-        or rejected evidence does not prevent clock-out.
+        {checkInClosed
+          ? "Clock-in closed at the scheduled end of this shift."
+          : "The server verifies availability and assigns the recorded time. Pending or rejected evidence does not prevent clock-out."}
       </p>
       <Modal
         title={`${label} · ${shift.workDate}`}

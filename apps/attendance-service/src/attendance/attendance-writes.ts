@@ -27,13 +27,14 @@ import { transaction } from './transaction.js';
 async function checkInSession(
   tx: QueryRunner,
   actor: Actor,
-  workDate?: string,
+  input: ReturnType<typeof punchInput>,
 ) {
   const now = await dbNow(tx);
   const o = resolvePunch(
     await currentOccurrences(tx, actor.id, now),
     now,
-    workDate,
+    input.workDate,
+    input.expectedWorkTimezone,
   );
   // The employee lock excludes both first-session and assignment writers, even on an empty range.
   const [existing] = await tx.query(
@@ -132,7 +133,7 @@ export class AttendanceWrites {
         if (previous) return previous;
         const session =
           operation === 'CHECK_IN'
-            ? await checkInSession(tx, actor, input.workDate)
+            ? await checkInSession(tx, actor, input)
             : await checkoutSession(tx, actor, input.sessionId!);
         if (operation === 'CHECK_IN' && session.workDate !== intendedWorkDate)
           conflict('SHIFT_CHANGED', 'Shift changed during submission');
@@ -174,6 +175,7 @@ export class AttendanceWrites {
             await currentOccurrences(tx, actor.id, row.instant),
             row.instant,
             input.workDate,
+            input.expectedWorkTimezone,
           );
           if (official.workDate !== session.workDate)
             conflict('SHIFT_CHANGED', 'Shift changed during submission');
@@ -216,6 +218,7 @@ export class AttendanceWrites {
             await currentOccurrences(tx, actor.id, now),
             now,
             input.workDate,
+            input.expectedWorkTimezone,
           );
           intendedWorkDate = occurrence.workDate;
           const existing = await tx.query(

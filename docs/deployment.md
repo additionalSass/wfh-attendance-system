@@ -8,6 +8,8 @@ Use the commands in the README. The wrapper creates a private directory at `secr
 
 `stack up` builds four images, stops any running application containers, waits for a TLS MySQL query, runs both sets of migrations and applies the runtime grants. It then starts the applications and waits until Caddy can reach both databases through the gateway. A second setup for the same installation must wait until the first finishes. Normal restarts reuse the same data and keys.
 
+The WFH timezone release adds one Attendance migration and a writer grant for `shift_assignment_timezones`. Upgrade the gateway, Attendance service, and web app together with `stack up` or the matching release bundle. The same command handles fresh installations and existing databases. A native installation must run the Attendance migration and writer-grant script before restarting Attendance. See the [migration instructions](database.md#apply-migrations).
+
 Edit the installation's `stack.env` to change the ports, hostname, credentials or image names. The wrapper takes those settings from the selected directory even if your terminal already has native development settings or another Compose project name. Keep the generated `STACK_PROJECT` value. Docker uses it to identify this installation's database and Caddy volumes.
 
 ## Deploy images built on another machine

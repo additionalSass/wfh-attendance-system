@@ -159,4 +159,43 @@ export class HrAttendance {
       b,
     );
   }
+  @Get('employees/:employeeId/assignments/:id/timezones')
+  timezones(
+    @Param('employeeId') employee: string,
+    @Param('id') assignment: string,
+    @Query() query: unknown,
+  ) {
+    return this.schedule.timezones(
+      integer(employee, 'employeeId'),
+      integer(assignment, 'assignmentId'),
+      query,
+    );
+  }
+  @Post('employees/:employeeId/assignments/:id/timezones')
+  setTimezone(
+    @Param('employeeId') employee: string,
+    @Param('id') assignment: string,
+    @Body() body: unknown,
+  ) {
+    return this.schedule.setTimezone(
+      integer(employee, 'employeeId'),
+      integer(assignment, 'assignmentId'),
+      body,
+    );
+  }
+  @Post('employees/:employeeId/assignments/:id/timezones/:timezoneId/close')
+  @HttpCode(200)
+  closeTimezone(
+    @Param('employeeId') employee: string,
+    @Param('id') assignment: string,
+    @Param('timezoneId') timezone: string,
+    @Body() body: unknown,
+  ) {
+    return this.schedule.closeTimezone(
+      integer(employee, 'employeeId'),
+      integer(assignment, 'assignmentId'),
+      integer(timezone, 'timezoneId'),
+      body,
+    );
+  }
 }

@@ -68,6 +68,42 @@ describe('local shift occurrences', () => {
     ]);
     expect(() => day('2025-02-29')).toThrow();
   });
+  it('uses the timezone of each work date when overnight shifts overlap a timezone transition', () => {
+    const base = { ...assignment, workTimezone: 'Asia/Jakarta' as const };
+    const periods = [
+      {
+        id: 1,
+        assignmentId: base.assignmentId,
+        workTimezone: 'Asia/Jayapura' as const,
+        effectiveFrom: '2024-03-01',
+        effectiveUntil: '2024-03-02',
+      },
+    ];
+    const options = occurrences([base], '2024-02-29T15:30:00.000000Z', periods);
+    expect(options).toMatchObject([
+      {
+        workDate: '2024-02-29',
+        workTimezone: 'Asia/Jakarta',
+        plannedEndUtc: '2024-02-29T23:00:00.000000Z',
+      },
+      {
+        workDate: '2024-03-01',
+        workTimezone: 'Asia/Jayapura',
+        plannedStartUtc: '2024-03-01T13:00:00.000000Z',
+      },
+    ]);
+    expect(
+      occurrences([base], '2024-03-01T16:00:00.000000Z', periods).map(
+        (o) => o.workDate,
+      ),
+    ).toEqual(['2024-03-01']);
+    expect(
+      occurrences([base], '2024-03-01T17:00:00.000000Z', periods),
+    ).toMatchObject([
+      { workDate: '2024-03-01', workTimezone: 'Asia/Jayapura' },
+      { workDate: '2024-03-02', workTimezone: 'Asia/Jakarta' },
+    ]);
+  });
 });
 describe('receipt and review contract', () => {
   const b = Buffer.from('synthetic');

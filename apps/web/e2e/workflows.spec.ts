@@ -63,6 +63,7 @@ test("employee: actual manual CICO, exact retry, server receipts, refresh and ro
   await expect(
     page.getByRole("heading", { name: "My attendance", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("WORK DATE · WITA").first()).toBeVisible();
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "My attendance", exact: true }),
@@ -148,6 +149,9 @@ test("employee: actual manual CICO, exact retry, server receipts, refresh and ro
   await page.getByLabel("JPEG or PNG photo (up to 5 MiB)").setInputFiles(photo);
   await page.getByRole("button", { name: "Submit clock out" }).click();
   await expect(page.getByText("Clock-out confirmed")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Clock-out confirmed" }),
+  ).toContainText("WITA");
   await page.reload();
   await expect(page.getByText("Paired", { exact: true })).toBeVisible();
   await expect(
@@ -297,6 +301,79 @@ test("HR: monitoring filters, protected photograph, immutable approval/rejection
   await expect(page.getByText(/Setup\/reset requested/)).toBeVisible();
   await latestMail("p7created@example.test");
   await logout(page);
+});
+test("HR can update today's WFH timezone and the employee sees 08:00–17:00 local time", async ({
+  page,
+  browser,
+}) => {
+  page.setDefaultTimeout(15000);
+  const employee = await browser.newPage({
+    baseURL: process.env.PHASE7_WEB_ORIGIN,
+  });
+  employee.setDefaultTimeout(15000);
+  try {
+    await login(employee, "p7travel@example.test");
+    await expect(employee.getByText("WORK DATE · WIB")).toBeVisible();
+    const current = await (
+      await employee.request.get("/api/attendance/current")
+    ).json();
+    const date = new Date(Date.parse(current.asOf) + 9 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const employeeId = process.env.PHASE7_TRAVEL_ID;
+    const employeePath = `/hr/employees/${employeeId}`;
+    const assignmentId = current.shifts[0].assignmentId;
+    expect(
+      (
+        await employee.request.get(
+          `/api/hr/attendance/employees/${employeeId}/assignments/${assignmentId}/timezones`,
+        )
+      ).status(),
+    ).toBe(403);
+
+    await login(page, "p7hr@example.test");
+    await expect(
+      page.getByRole("heading", { name: "Attendance monitoring", exact: true }),
+    ).toBeVisible();
+    await page.goto(employeePath);
+    await page
+      .getByRole("button", { name: "Work timezones", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: /Work timezones/ });
+    await dialog.getByLabel("WFH timezone").click();
+    await page
+      .getByRole("option", { name: "WIT (Asia/Jayapura)", exact: true })
+      .click();
+    await dialog.getByLabel("First work date").fill(date);
+    await dialog.getByRole("button", { name: "Add timezone period" }).click();
+    await expect(
+      dialog.getByRole("row").filter({ hasText: "WIT" }),
+    ).toContainText(date);
+
+    await employee
+      .getByRole("button", { name: "Refresh", exact: true })
+      .click();
+    const shift = employee
+      .locator(".shift-summary")
+      .filter({ hasText: "WORK DATE · WIT" });
+    await expect(shift).toContainText("08:00:00 WIT");
+    await expect(shift).toContainText("17:00:00 WIT");
+    await expect(shift).toContainText("Grace: 5 minutes");
+
+    await dialog.getByRole("button", { name: "End or cancel period" }).click();
+    await dialog.getByLabel("New exclusive end date").fill(date);
+    await dialog.getByRole("button", { name: "Save end date" }).click();
+    await expect(
+      dialog.getByRole("row").filter({ hasText: "WIT" }),
+    ).toHaveCount(0);
+    await employee
+      .getByRole("button", { name: "Refresh", exact: true })
+      .click();
+    await expect(employee.getByText("WORK DATE · WIB")).toBeVisible();
+    await expect(shift).toHaveCount(0);
+  } finally {
+    await employee.close();
+  }
 });
 test("password setup/reset: actual backend email generation, fragment cleanup, consumption and session revocation", async ({
   page,

@@ -24,6 +24,7 @@ import {
 
 const list = 'hr/attendance';
 const assignment = list + '/employees/:employeeId/assignments';
+const assignmentTimezone = assignment + '/:id/timezones';
 const photo = list + '/evidence/:id';
 const getPaths = [
   'attendance/current',
@@ -37,6 +38,7 @@ const getPaths = [
   photo + '/photo',
   photo + '/audit',
   assignment,
+  assignmentTimezone,
   list + '/policies',
 ];
 const punchPaths = ['attendance/check-in', 'attendance/check-out'];
@@ -146,7 +148,7 @@ export class GatewayAttendance {
     if (
       req.method === 'POST' &&
       req.params.employeeId &&
-      route.endsWith('/assignments')
+      (route.endsWith('/assignments') || route.endsWith('/timezones'))
     ) {
       const profile = await this.lookup(
         req,
@@ -219,12 +221,17 @@ export class GatewayAttendance {
     }
     return result;
   }
-  @Post([...punchPaths, photo + '/review', assignment + '/:id/close'])
+  @Post([
+    ...punchPaths,
+    photo + '/review',
+    assignment + '/:id/close',
+    assignmentTimezone + '/:timezoneId/close',
+  ])
   @HttpCode(200)
   submit(@Req() req: Request, @Body() body: unknown) {
     return this.forward(req, body);
   }
-  @Post([list + '/policies', assignment])
+  @Post([list + '/policies', assignment, assignmentTimezone])
   create(@Req() req: Request, @Body() body: unknown) {
     return this.forward(req, body);
   }

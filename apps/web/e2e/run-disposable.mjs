@@ -97,6 +97,7 @@ try {
   const hrId = await newPerson("P7HR", "HR_ADMIN");
   const employeeId = await newPerson("P7EMP");
   await newPerson("P7RESET");
+  const travelId = await newPerson("P7TRAVEL");
   // Enough records to exercise the actual Workforce cursor, with no login password.
   for (let i = 0; i < 28; i++)
     await workforceDb.execute(
@@ -111,9 +112,20 @@ try {
   const [policy] = await attendanceDb.execute(
     "INSERT INTO shift_policy_versions(code,version,local_start,local_end,end_day_offset,grace_minutes) VALUES ('P7ALLDAY',1,'00:00:00','00:00:00',1,0)",
   );
-  await attendanceDb.execute(
+  const [assignment] = await attendanceDb.execute(
     "INSERT INTO shift_assignments(employee_id,policy_version_id,work_timezone,effective_from) VALUES (?,?,'Asia/Jakarta','2020-01-01')",
     [employeeId, policy.insertId],
+  );
+  await attendanceDb.execute(
+    "INSERT INTO shift_assignment_timezones(assignment_id,work_timezone,effective_from) VALUES (?,'Asia/Makassar','2020-01-01')",
+    [assignment.insertId],
+  );
+  const [dayPolicy] = await attendanceDb.execute(
+    "INSERT INTO shift_policy_versions(code,version,local_start,local_end,end_day_offset,grace_minutes) VALUES ('P7NORMAL',1,'08:00:00','17:00:00',0,5)",
+  );
+  await attendanceDb.execute(
+    "INSERT INTO shift_assignments(employee_id,policy_version_id,work_timezone,effective_from) VALUES (?,?,'Asia/Jakarta','2020-01-01')",
+    [travelId, dayPolicy.insertId],
   );
   mail.listen(0, "127.0.0.1");
   await once(mail, "listening");
@@ -143,6 +155,7 @@ try {
     PHASE7_WEB_ORIGIN: `http://127.0.0.1:${webPort}`,
     PHASE7_PASSWORD: password,
     PHASE7_EMPLOYEE_ID: String(employeeId),
+    PHASE7_TRAVEL_ID: String(travelId),
     PHASE7_HR_ID: String(hrId),
     PHASE7_DEPARTMENT_ID: String(department.insertId),
     PHASE7_MAIL_ORIGIN: mailOrigin,

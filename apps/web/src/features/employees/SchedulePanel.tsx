@@ -15,6 +15,8 @@ import {
 import { api, errorText, json } from "../../api/client";
 import type { Assignment, Employee, Page, Policy } from "../../api/contracts";
 import { ErrorNotice } from "../../shared/ui";
+import { zones } from "../../shared/format";
+import { AssignmentTimezones } from "./AssignmentTimezones";
 export function SchedulePanel({ employee }: { employee: Employee }) {
   const base = `hr/attendance/employees/${employee.id}/assignments`;
   const [assignmentAfter, setAssignmentAfter] = useState<number[]>([]);
@@ -83,9 +85,10 @@ export function SchedulePanel({ employee }: { employee: Employee }) {
   return (
     <Card title="Work schedules" role="region" aria-label="Work schedules">
       <p>
-        Assignments use the employee’s timezone at creation. Dates start
-        inclusively and end exclusively. Policies are immutable versions;
-        recorded attendance keeps its original snapshot.
+        Assignments start with the employee’s profile timezone. Use Work
+        timezones to schedule a different WFH timezone. Start dates are
+        inclusive and end dates are exclusive. Recorded attendance keeps its
+        original schedule.
       </p>
       {error && <Alert type="error" role="alert" title={error} showIcon />}
       {notice && <Alert type="success" role="status" title={notice} showIcon />}
@@ -113,7 +116,7 @@ export function SchedulePanel({ employee }: { employee: Employee }) {
             dataIndex: "effectiveUntil",
             render: (v) => v ?? "Open-ended",
           },
-          { title: "Timezone", dataIndex: "workTimezone" },
+          { title: "Base timezone", render: (_, a) => zones[a.workTimezone] },
           {
             title: "Local hours",
             render: (_, a) =>
@@ -122,16 +125,23 @@ export function SchedulePanel({ employee }: { employee: Employee }) {
           {
             title: "Action",
             render: (_, a) => (
-              <Button
-                size="small"
-                onClick={() => {
-                  setError("");
-                  setClose(a);
-                  setUntil("");
-                }}
-              >
-                Shorten assignment
-              </Button>
+              <Space wrap>
+                <AssignmentTimezones
+                  assignment={a}
+                  path={`${base}/${a.id}/timezones`}
+                  active={employee.isActive}
+                />
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setError("");
+                    setClose(a);
+                    setUntil("");
+                  }}
+                >
+                  Shorten assignment
+                </Button>
+              </Space>
             ),
           },
         ]}

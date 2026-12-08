@@ -6,6 +6,7 @@ import type { DataSourceOptions } from 'typeorm';
 import {
   AttendanceSession,
   ShiftAssignment,
+  ShiftAssignmentTimezone,
   ShiftPolicyVersion,
 } from './entities/schedule.entity.js';
 import {
@@ -18,6 +19,7 @@ import {
 import { AttendanceFoundation1796428802000 } from './migrations/1796428802000-attendance-foundation.js';
 
 import { AddAttendanceLocation1796428803000 } from './migrations/1796428803000-add-attendance-location.js';
+import { AddAssignmentTimezones1796428804000 } from './migrations/1796428804000-add-assignment-timezones.js';
 
 export const databaseEnvFile = fileURLToPath(
   new URL('../../../../.env', import.meta.url),
@@ -64,6 +66,7 @@ export function createDatabaseOptions(
     entities: [
       ShiftPolicyVersion,
       ShiftAssignment,
+      ShiftAssignmentTimezone,
       AttendanceSession,
       AttendanceEvent,
       PhotoEvidence,
@@ -74,6 +77,7 @@ export function createDatabaseOptions(
     migrations: [
       AttendanceFoundation1796428802000,
       AddAttendanceLocation1796428803000,
+      AddAssignmentTimezones1796428804000,
     ],
     migrationsTransactionMode: 'none',
     migrationsRun: false,

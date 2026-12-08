@@ -165,7 +165,8 @@ const policy = await call("/api/hr/attendance/policies", {
     graceMinutes: 5,
   },
 });
-await call("/api/hr/attendance/employees/" + employee.id + "/assignments", {
+const assignments = `/api/hr/attendance/employees/${employee.id}/assignments`;
+const assignment = await call(assignments, {
   cookie: hr.cookie,
   status: 201,
   body: {
@@ -173,14 +174,34 @@ await call("/api/hr/attendance/employees/" + employee.id + "/assignments", {
     effectiveFrom: "2024-01-01",
   },
 });
+const timezonePath = `${assignments}/${JSON.parse(assignment.bytes).id}/timezones`;
+const current = JSON.parse(
+  (await call("/api/attendance/current", { cookie: employee.cookie })).bytes,
+);
+const workDate = Temporal.Instant.from(current.asOf)
+  .toZonedDateTimeISO("Asia/Jayapura")
+  .toPlainDate()
+  .toString();
+await call(timezonePath, { cookie: employee.cookie, status: 403 });
+await call(timezonePath, {
+  cookie: hr.cookie,
+  status: 201,
+  body: { workTimezone: "Asia/Jayapura", effectiveFrom: workDate },
+});
+const localSchedule = JSON.parse(
+  (await call("/api/attendance/current", { cookie: employee.cookie })).bytes,
+);
+assert.equal(
+  localSchedule.shifts.find((shift) => shift.workDate === workDate)?.workTimezone,
+  "Asia/Jayapura",
+);
 const punch = {
   cookie: employee.cookie,
   body: readFileSync("apps/attendance-service/test/fixtures/astronaut.png"),
   headers: { "Idempotency-Key": tag },
 };
-const receipt = JSON.parse(
-  (await call("/api/attendance/check-in?source=MANUAL", punch)).bytes,
-);
+const checkInPath = `/api/attendance/check-in?source=MANUAL&workDate=${workDate}&expectedWorkTimezone=Asia%2FJayapura`;
+const receipt = JSON.parse((await call(checkInPath, punch)).bytes);
 await call(
   "/api/attendance/check-out?source=MANUAL&sessionId=" + receipt.sessionId,
   punch,
@@ -194,15 +215,18 @@ compose(["restart", "mysql", "workforce", "attendance", "gateway", "web"]);
 await ready();
 assert.ok((await call(path, { cookie: hr.cookie })).bytes.equals(before.bytes));
 assert.deepEqual(
-  JSON.parse(
-    (await call("/api/attendance/check-in?source=MANUAL", punch)).bytes,
-  ),
+  JSON.parse((await call(checkInPath, punch)).bytes),
   receipt,
 );
+const stored = JSON.parse(
+  (await call(`/api/attendance/sessions/${receipt.sessionId}`, { cookie: employee.cookie })).bytes,
+);
+assert.equal(stored.workTimezone, "Asia/Jayapura");
+assert.equal(stored.status, "COMPLETED");
 await call("/api/auth/logout", { cookie: hr.cookie, body: {}, status: 204 });
 await call("/api/auth/me", { cookie: hr.cookie, status: 401 });
 console.log(
-  "HTTPS login, role restrictions, encrypted CICO, authorized retrieval and replay after a full restart passed.",
+  "HTTPS login, role restrictions, WFH timezone changes, encrypted CICO, authorized retrieval and replay after a full restart passed.",
 );
 
 if (process.argv.includes("--browser")) {
@@ -235,6 +259,7 @@ if (process.argv.includes("--browser")) {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
     await page.goto(origin + "/hr/attendance/" + receipt.sessionId);
+    await expect(page.getByText("WORK DATE · WIT")).toBeVisible();
     await page
       .getByRole("button", { name: "View protected photo" })
       .first()
@@ -247,8 +272,13 @@ if (process.argv.includes("--browser")) {
         return element.naturalWidth > 0;
       }),
     );
+    await page.goto(origin + `/hr/employees/${employee.id}`);
+    await page.getByRole("button", { name: "Work timezones", exact: true }).click({ timeout: 20000 });
+    const timezoneDialog = page.getByRole("dialog", { name: /Work timezones/ });
+    await expect(timezoneDialog.getByLabel("First work date")).toBeVisible();
+    await expect(timezoneDialog.getByRole("row").filter({ hasText: "WIT" })).toContainText(workDate);
     console.log(
-      "Chromium signed in over HTTPS, used keyboard navigation and displayed the saved evidence photo.",
+      "Chromium signed in over HTTPS and verified keyboard navigation, the saved photo and the work timezone form.",
     );
   } finally {
     await browser.close();

@@ -24,7 +24,7 @@ export function EmployeeAttendance() {
     <>
       <PageTitle
         title="My attendance"
-        subtitle="Record your arrival and departure with a photograph."
+        subtitle="Record your arrival and departure with a photograph. If your WFH location changes, ask HR to update your work timezone before clocking in."
         actions={
           <Button
             onClick={() => {
@@ -61,7 +61,14 @@ export function EmployeeAttendance() {
             {current.data.shifts.map((shift) => (
               <Card key={shift.workDate}>
                 <ShiftSummary shift={shift} />
-                <AttendanceAction shift={shift} />
+                <AttendanceAction
+                  shift={shift}
+                  checkInClosed={
+                    shift.status === "NOT_CHECKED_IN" &&
+                    Date.parse(current.data.asOf) >=
+                      Date.parse(shift.plannedEndUtc)
+                  }
+                />
                 <AttendanceTimeline shift={shift} />
                 {shift.id && (
                   <Link to={`/employee/history/${shift.id}`}>

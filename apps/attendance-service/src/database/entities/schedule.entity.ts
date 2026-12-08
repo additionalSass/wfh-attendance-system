@@ -86,6 +86,36 @@ export class ShiftAssignment {
   effectiveUntil: string | null;
 }
 
+@Entity({ name: 'shift_assignment_timezones', engine: 'InnoDB' })
+@Index('uq_assignment_timezone_start', ['assignmentId', 'effectiveFrom'], {
+  unique: true,
+})
+export class ShiftAssignmentTimezone {
+  @PrimaryGeneratedColumn({ type: 'int', unsigned: true })
+  id: number;
+
+  @ForeignKey(() => ShiftAssignment, {
+    name: 'fk_assignment_timezone',
+    ...restrict,
+  })
+  @Column({ name: 'assignment_id', type: 'int', unsigned: true, update: false })
+  assignmentId: number;
+
+  @Column({
+    name: 'work_timezone',
+    type: 'enum',
+    enum: timezones,
+    update: false,
+  })
+  workTimezone: WorkTimezone;
+
+  @Column({ name: 'effective_from', type: 'date', update: false })
+  effectiveFrom: string;
+
+  @Column({ name: 'effective_until', type: 'date', nullable: true })
+  effectiveUntil: string | null;
+}
+
 @Entity({ name: 'attendance_sessions', engine: 'InnoDB' })
 @Index('uq_session_work_date', ['employeeId', 'workDate'], { unique: true })
 @Index('ix_session_work_date', ['workDate'])

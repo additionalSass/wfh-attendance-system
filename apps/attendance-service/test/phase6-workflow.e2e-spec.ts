@@ -457,7 +457,8 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
           retrieve: [],
         };
         let cursor = 0,
-          backpressure = 0;
+          backpressure = 0,
+          clockOrderRetries = 0;
         const start = performance.now(),
           cpu = process.cpuUsage();
         async function attempt(key: string, token: string, path: string) {
@@ -466,6 +467,17 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
             const r = await submit(key, photo, token, path);
             if (r.status === 200)
               return { body: r.body, ms: performance.now() - start };
+            // A host clock step can temporarily leave MySQL behind the saved check-in.
+            // The write rolled back, so retry with the original key and payload.
+            if (
+              path.startsWith('attendance/check-out?') &&
+              r.status === 409 &&
+              r.body.code === 'CLOCK_ORDER'
+            ) {
+              clockOrderRetries++;
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              continue;
+            }
             if (
               ![429, 503].includes(r.status) ||
               !['EVIDENCE_BUSY', 'UPLOAD_BUSY', 'ATTENDANCE_BUSY'].includes(
@@ -498,6 +510,12 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
                   ci.body.sessionId,
               );
               timings.checkOut.push(co.ms);
+              expect(
+                Temporal.Instant.compare(
+                  co.body.submittedAt,
+                  ci.body.submittedAt,
+                ),
+              ).toBeGreaterThanOrEqual(0);
               const t = performance.now();
               await get(
                 `hr/attendance/evidence/${co.body.eventId}/photo`,
@@ -527,6 +545,7 @@ describe.skipIf(!process.env.PHASE5_TEST_SERVER)(
               operations: 72,
               completedErrors: 0,
               backpressure,
+              clockOrderRetries,
               operationsPerSecond: 72 / ((performance.now() - start) / 1000),
               parentCpuMicroseconds: process.cpuUsage(cpu),
               parentRssBytes: process.memoryUsage().rss,

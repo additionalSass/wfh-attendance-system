@@ -39,6 +39,12 @@ After an uncertain response, resend the same key, bytes, source, date or session
 
 MySQL assigns the timestamp after photo preparation. Check-in is open from midnight on the assigned work date until the planned end, exclusively. An overnight shift can still accept check-in the next morning. Pass `workDate` if two occurrences overlap. Checkout can follow the planned end. Lateness starts after the saved grace period, and elapsed time is the difference between the two punches in microseconds.
 
+For a standard shift, 08:00 and 17:00 are the planned local start and end. An early check-in or a checkout before or after the planned end records the actual time. For example, with a five-minute grace period, 08:05:00 is on time and any later check-in is late. A shift starting at 22:00 and ending at 06:00 keeps its start date and timezone through checkout.
+
+`GET /api/attendance/current` returns the effective `workTimezone` and the UTC bounds for each work date. Check-in may send `expectedWorkTimezone` from that response. The server returns `409 SHIFT_CHANGED` if the currently configured timezone differs. Refresh the schedule before sending a new submission. An exact retry must preserve this parameter when the original request supplied it. Checkout uses the original session ID and the timezone already saved on that session.
+
+If the database clock is behind the saved check-in time, the server returns `409 CLOCK_ORDER` and leaves the session open. Retry checkout after the clock catches up.
+
 Common photo errors are `400 INVALID_PHOTO`, `400 NO_FACE_DETECTED`, `413` for oversized bodies, and `415` for the wrong content type. On transient 429 or 503 responses, back off and keep the original request for retry.
 
 ## HR attendance and schedules
@@ -56,6 +62,11 @@ Paths in this table start with `/api/hr/attendance`.
 | `GET /policies`, `POST /policies` | List or publish versions with `code`, `version`, `localStart`, `localEnd`, `endDayOffset`, and `graceMinutes`. Use HH:MM:SS and offset 0 for same-day or 1 for overnight. |
 | `GET /employees/:employeeId/assignments`, `POST /employees/:employeeId/assignments` | List or assign `{policyVersionId,effectiveFrom,effectiveUntil?}`. The start date is inclusive and the end date is exclusive. |
 | `POST /employees/:employeeId/assignments/:id/close` | Shorten the assignment with `{effectiveUntil}`. |
+| `GET /employees/:employeeId/assignments/:id/timezones` | List timezone periods for the assignment. Supports `afterId` and `limit`. |
+| `POST /employees/:employeeId/assignments/:id/timezones` | Set `{workTimezone,effectiveFrom,effectiveUntil?}` for the employee’s WFH location. The end date is exclusive and required if the assignment itself has an end date. |
+| `POST /employees/:employeeId/assignments/:id/timezones/:timezoneId/close` | Set an earlier `{effectiveUntil}`. Use the period’s start date to cancel the entire period if it has not affected recorded attendance or a past work date. |
+
+Use `Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), or `Asia/Jayapura` (WIT). A period can begin on the current local work date if the employee has yet to check in and that date has not passed in either the base or replacement timezone. Periods must fit within their assignment and cannot overlap. The base timezone applies to dates outside a replacement period. Shortening the assignment also ends or cancels any replacement dates it excludes. Browser geolocation is saved separately and may be unavailable.
 
 Review decisions are separate records linked to immutable attendance events. Pending or rejected manual evidence still allows checkout.
 
